@@ -4,6 +4,10 @@ use crate::number::{find_decimal_mark, is_ambiguous, read_number, split_number, 
 
 const KIBI: f64 = 1024.0;
 const KILO: f64 = 1000.0;
+const SECOND: f64 = 1.0;
+const MINUTE: f64 = 60.0;
+const HOUR: f64 = 3600.0;
+const DAY: f64 = 86_400.0;
 /// The two-character operators go first, so that `>=` is not read as `>`.
 const OPERATORS: [(&str, Operator); 8] = [
     ("!=", Operator::NotEqual),
@@ -130,11 +134,21 @@ fn parse_wanted_quantity(value: &str) -> Result<Quantity, String> {
     quantity.ok_or_else(|| format!("'{value}' is not a number, a size or a time"))
 }
 
-/// Reads the first word of `85%`, `1.5G`, `1,5G`, `364MB`, `5h26m` or `3 (2m ago)`.
+/// Reads the start of `85%`, `1.5G`, `1,5G`, `364MB`, `1.2 GB`, `5h26m`, `3 weeks ago` or `3 (2m ago)`.
 fn parse_quantity(text: &str, mark: DecimalMark) -> Option<Quantity> {
-    let word = text.split(' ').next()?;
+    let mut words = text.split(' ');
+    let word = words.next()?;
+    let next_word = words.next().unwrap_or_default();
     let (number, unit) = split_number(word);
     let number = read_number(number, mark)?;
+    if unit.is_empty() {
+        if let Some(size) = byte_unit(next_word) {
+            return Some(Quantity::Bytes(number * size));
+        }
+        if let Some(seconds) = time_unit(next_word) {
+            return Some(Quantity::Seconds(number * seconds));
+        }
+    }
     if unit.is_empty() || unit == "%" {
         return Some(Quantity::Number(number));
     }
@@ -165,6 +179,21 @@ fn byte_unit(unit: &str) -> Option<f64> {
     }
 }
 
+/// Docker and Podman write `3 weeks ago`.
+fn time_unit(word: &str) -> Option<f64> {
+    let singular = word.strip_suffix('s').unwrap_or(word);
+    match singular {
+        "second" => Some(SECOND),
+        "minute" => Some(MINUTE),
+        "hour" => Some(HOUR),
+        "day" => Some(DAY),
+        "week" => Some(7.0 * DAY),
+        "month" => Some(30.0 * DAY),
+        "year" => Some(365.0 * DAY),
+        _ => None,
+    }
+}
+
 /// Reads times such as `90s`, `5h26m` or `2d11h`, as kubectl writes them.
 fn parse_seconds(text: &str, mark: DecimalMark) -> Option<f64> {
     let mut rest = text;
@@ -172,11 +201,11 @@ fn parse_seconds(text: &str, mark: DecimalMark) -> Option<f64> {
     while !rest.is_empty() {
         let (number, unit) = split_number(rest);
         let seconds = match unit.chars().next()? {
-            's' => 1.0,
-            'm' => 60.0,
-            'h' => 3600.0,
-            'd' => 86_400.0,
-            'y' => 365.0 * 86_400.0,
+            's' => SECOND,
+            'm' => MINUTE,
+            'h' => HOUR,
+            'd' => DAY,
+            'y' => 365.0 * DAY,
             _ => return None,
         };
         total += read_number(number, mark)? * seconds;
@@ -230,6 +259,14 @@ mod tests {
         let condition = Condition::parse("blocks>5").unwrap();
         assert_eq!(condition.check(&["1,024", "7"], ["3,14"].into_iter()), [None, Some(true)]);
         assert_eq!(condition.check(&["1,024", "7"], ["3.14"].into_iter()), [Some(true), Some(true)]);
+    }
+
+    #[test]
+    fn a_unit_can_be_after_a_space() {
+        assert_eq!(accepts("size>1GB", "1.2 GB"), Some(true));
+        assert_eq!(accepts("size<100", "1.2 GB"), None);
+        assert_eq!(accepts("created>7d", "3 weeks ago"), Some(true));
+        assert_eq!(accepts("created<4", "3 weeks ago"), None);
     }
 
     #[test]
