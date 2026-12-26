@@ -82,7 +82,7 @@ The differences with jc that are real mistakes are mostly in `lsof`, when a colu
 - Tables without a header, such as `ls -l`.
 - Rows that continue in the next line, as in `ss -i` or old versions of `df`: `bycol` reads each line as a row.
 - Headers of two lines, as in `iostat` on macOS, unless you ask for names that are in the second one.
-- Endless outputs, such as `docker stats` or `vmstat 1`: it reads everything before it prints. A million lines take about 7 seconds.
+- Endless outputs, such as `docker stats` or `vmstat 1`: it reads everything before it prints. A million lines take less than two seconds.
 - Guess a value that the command has cut. If the command can give you exact data, with `docker --format`, `kubectl -o` or `--json`, that is safer in a script that deletes things.
 
 ## Development

@@ -44,9 +44,9 @@ pub struct Column {
     pub end: usize,
 }
 
-pub fn find_columns(header: &Line, rows: &[Line]) -> Vec<Column> {
+pub fn find_columns(header: &Line, rows: &[&Line]) -> Vec<Column> {
     let rows = &rows[..rows.len().min(SAMPLE_ROWS)];
-    let row_words: Vec<Vec<Word>> = rows.iter().map(Line::words).collect();
+    let row_words: Vec<Vec<Word>> = rows.iter().map(|row| row.words()).collect();
     let mut names = header_names(header, rows, &row_words);
     if let Some(unnamed) = unnamed_first_column(&names, &row_words) {
         names.insert(0, unnamed);
@@ -57,7 +57,7 @@ pub fn find_columns(header: &Line, rows: &[Line]) -> Vec<Column> {
         .collect();
     (0..names.len())
         .map(|index| Column {
-            name: header.slice(names[index].start, names[index].end),
+            name: header.slice(names[index].start, names[index].end).to_string(),
             header: names[index],
             align: aligns[index],
             start: if index == 0 { 0 } else { cuts[index - 1] },
@@ -75,7 +75,7 @@ enum Evidence {
 }
 
 /// Joins the words of the header that form one name, such as `CONTAINER ID`.
-fn header_names(header: &Line, rows: &[Line], row_words: &[Vec<Word>]) -> Vec<Word> {
+fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> Vec<Word> {
     let mut words = header.words();
     if words.len() > 1 && header.slice(words[0].start, words[0].end) == COMMENT_MARK {
         words.remove(0);
@@ -92,7 +92,7 @@ fn header_names(header: &Line, rows: &[Line], row_words: &[Vec<Word>]) -> Vec<Wo
             && match evidence[index - 1] {
                 Evidence::SameName => true,
                 Evidence::Separate => false,
-                Evidence::Unknown => !has_tight_columns || header.chars[word.start].is_lowercase(),
+                Evidence::Unknown => !has_tight_columns || header.char_at(word.start).is_some_and(char::is_lowercase),
             };
         match names.last_mut() {
             Some(last) if is_same_name => last.end = word.end,
@@ -107,13 +107,13 @@ fn is_wide_gap(left: Word, right: Word) -> bool {
 }
 
 /// `CONTAINER ID` is one column and `%CPU %MEM` are two. Only the values below can tell.
-fn compare_words(header: &Line, left: Word, right: Word, rows: &[Line], row_words: &[Vec<Word>]) -> Evidence {
-    let has_own_column = OWN_COLUMN_NAMES.contains(&header.slice(right.start, right.end).as_str());
+fn compare_words(header: &Line, left: Word, right: Word, rows: &[&Line], row_words: &[Vec<Word>]) -> Evidence {
+    let has_own_column = OWN_COLUMN_NAMES.contains(&header.slice(right.start, right.end));
     if is_wide_gap(left, right) || has_own_column {
         return Evidence::Separate;
     }
-    let is_symbol = |word: Word| header.chars[word.start..word.end].iter().all(char::is_ascii_punctuation);
-    let is_known = KNOWN_NAMES.contains(&header.slice(left.start, right.end).as_str());
+    let is_symbol = |word: Word| header.slice(word.start, word.end).chars().all(|c| c.is_ascii_punctuation());
+    let is_known = KNOWN_NAMES.contains(&header.slice(left.start, right.end));
     // `CPU %` and `MEM USAGE / LIMIT`: a symbol alone is not a name.
     if is_known || is_symbol(left) || is_symbol(right) {
         return Evidence::SameName;
@@ -170,7 +170,7 @@ fn alignment(name: &Word, row_words: &[Vec<Word>]) -> Align {
 }
 
 /// The position where one column ends and the next one starts.
-fn find_cut(previous: (Word, Align), next: (Word, Align), rows: &[Line]) -> usize {
+fn find_cut(previous: (Word, Align), next: (Word, Align), rows: &[&Line]) -> usize {
     if next.1 == Align::Left {
         return next.0.start;
     }
@@ -189,7 +189,7 @@ fn find_cut(previous: (Word, Align), next: (Word, Align), rows: &[Line]) -> usiz
 }
 
 /// The runs of positions between two headers that fewest rows use.
-fn least_used_runs(from: usize, to: usize, rows: &[Line]) -> Vec<Word> {
+fn least_used_runs(from: usize, to: usize, rows: &[&Line]) -> Vec<Word> {
     let used: Vec<usize> =
         (from..to).map(|position| rows.iter().filter(|row| row.is_filled(position)).count()).collect();
     let least = used.iter().min().copied().unwrap_or(0);

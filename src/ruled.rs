@@ -8,64 +8,68 @@ use crate::text::Line;
 const MIN_RULE_LENGTH: usize = 10;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
 
-type NamesAndRows = (Vec<String>, Vec<Vec<String>>);
+type NamesAndRows<'a> = (Vec<String>, Vec<Vec<&'a str>>);
 
 /// A table with one tab between columns. Tabs used to align the columns leave empty names, and
 /// those tables are read by position.
-pub fn split_tabbed(lines: &[Line]) -> Option<NamesAndRows> {
-    let names = lines[0].tabbed.clone()?;
-    let rows: Vec<Vec<String>> = lines[1..].iter().map(|line| line.tabbed.clone()).collect::<Option<_>>()?;
+pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
+    let names = lines[0].tabbed_cells()?;
+    let rows: Vec<Vec<&str>> = lines[1..].iter().map(|line| line.tabbed_cells()).collect::<Option<_>>()?;
     let is_regular = names.iter().all(|name| !name.is_empty()) && rows.iter().all(|row| row.len() == names.len());
-    is_regular.then_some((names, rows))
+    is_regular.then(|| (to_strings(&names), rows))
 }
 
 /// A table with vertical borders.
-pub fn split_bordered(lines: &[Line]) -> Option<NamesAndRows> {
-    let has_rule = lines.iter().take(3).any(is_border_rule);
+pub fn split_bordered<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
+    let has_rule = lines.iter().take(3).any(|line| is_border_rule(line));
     if !has_rule {
         return None;
     }
-    let mut rows = lines.iter().filter(|line| !is_border_rule(line)).filter_map(split_at_borders);
+    let mut rows = lines.iter().filter(|line| !is_border_rule(line)).filter_map(|line| split_at_borders(line));
     let names = rows.next()?;
     // A line with other borders is a note under the table, such as `(3 rows)`.
-    let rows = rows.filter(|row| row.len() == names.len()).collect();
-    Some((names, rows))
+    let rows = rows.filter(|row| row.len() == names.len() && *row != names).collect();
+    Some((to_strings(&names), rows))
+}
+
+fn to_strings(cells: &[&str]) -> Vec<String> {
+    cells.iter().map(|cell| cell.to_string()).collect()
 }
 
 /// `+----+------+`, `|----|:----:|` or `────┼─────`: only lines, with at least one crossing.
 fn is_border_rule(line: &Line) -> bool {
-    let is_line = |c: &char| matches!(c, '-' | '=' | ':' | ' ' | '+' | '|') || is_box_drawing(*c);
-    let is_crossing = |c: &char| matches!(c, '+' | '|') || (is_box_drawing(*c) && !matches!(c, '─' | '━' | '═'));
-    let has_dash = line.chars.iter().any(|c| matches!(c, '-' | '=' | '─' | '━' | '═'));
-    has_dash && line.chars.iter().all(is_line) && line.chars.iter().any(is_crossing)
+    let is_line = |c: char| matches!(c, '-' | '=' | ':' | ' ' | '+' | '|') || is_box_drawing(c);
+    let is_crossing = |c: char| matches!(c, '+' | '|') || (is_box_drawing(c) && !matches!(c, '─' | '━' | '═'));
+    let has_dash = line.text().contains(['-', '=', '─', '━', '═']);
+    has_dash && line.text().chars().all(is_line) && line.text().contains(is_crossing)
 }
 
 fn is_box_drawing(c: char) -> bool {
     ('\u{2500}'..='\u{257f}').contains(&c)
 }
 
-fn split_at_borders(line: &Line) -> Option<Vec<String>> {
-    let text = line.slice(0, line.chars.len());
+fn split_at_borders<'a>(line: &'a Line) -> Option<Vec<&'a str>> {
+    let text = line.text().trim();
     if !text.contains(VERTICAL_BORDERS) {
         return None;
     }
     // psql has no borders at the sides, so a border at the end is there because of an empty cell.
     let inside = match text.strip_prefix(VERTICAL_BORDERS) {
         Some(rest) => rest.strip_suffix(VERTICAL_BORDERS).unwrap_or(rest),
-        None => &text,
+        None => text,
     };
-    Some(inside.split(VERTICAL_BORDERS).map(|cell| cell.trim().to_string()).collect())
+    Some(inside.split(VERTICAL_BORDERS).map(str::trim).collect())
 }
 
 /// A line of dashes from side to side, as in `ntpq -p`.
 pub fn is_rule(line: &Line) -> bool {
-    line.chars.len() >= MIN_RULE_LENGTH && line.chars.iter().all(|c| matches!(c, '-' | '=' | '─'))
+    line.len() >= MIN_RULE_LENGTH && line.text().chars().all(|c| matches!(c, '-' | '=' | '─'))
 }
 
 /// The columns of a header with a line of dashes under each name, as in `pip list`.
 pub fn underlined_columns(header: &Line, underline: &Line) -> Option<Vec<Column>> {
     let marks = underline.words();
-    let is_underline = underline.chars.iter().all(|c| matches!(c, '-' | '=' | ' '));
+    let is_underline = underline.text().chars().all(|c| matches!(c, '-' | '=' | ' '));
     if !is_underline || marks.len() < 2 {
         return None;
     }
@@ -75,7 +79,7 @@ pub fn underlined_columns(header: &Line, underline: &Line) -> Option<Vec<Column>
         .map(|(index, mark)| {
             let start = if index == 0 { 0 } else { mark.start };
             let end = marks.get(index + 1).map_or(usize::MAX, |next| next.start);
-            Column { name: header.slice(start, end), header: *mark, align: Align::Left, start, end }
+            Column { name: header.slice(start, end).to_string(), header: *mark, align: Align::Left, start, end }
         })
         .collect();
     Some(columns)

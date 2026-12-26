@@ -231,6 +231,22 @@ fn each_table_that_has_the_columns_is_read() {
 }
 
 #[test]
+fn tables_with_the_same_header_have_the_same_columns() {
+    let samples = "SIZE USED\n  10    2\n\nSIZE USED\n1000000 8\n";
+    assert_eq!(output(samples, &["--csv"]), "SIZE,USED\n10,2\n1000000,8\n");
+}
+
+#[test]
+fn a_number_longer_than_the_ones_before_is_not_cut() {
+    let mut processes = String::from("USER   SIZE NAME\n");
+    for size in 10..6000 {
+        processes.push_str(&format!("root {size:>6} job {size}\n"));
+    }
+    processes.push_str("root 123456 job\n");
+    assert_eq!(output(&processes, &["size", "-w", "name=job"]), "123456\n");
+}
+
+#[test]
 fn windows_line_ends_and_colours_are_ignored() {
     assert_eq!(output("NAME   STATE\r\n\u{1b}[32mweb\u{1b}[0m    up\r\n", &["state"]), "up\n");
 }
