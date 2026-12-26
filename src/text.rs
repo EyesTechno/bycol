@@ -8,8 +8,8 @@ const TAB_WIDTH: usize = 8;
 const ESCAPE: char = '\u{1b}';
 /// Ceph and Podman write these after a space: `9.1 GiB`. A lone `B` is not here: it can be a value.
 const SPACED_UNITS: [&str; 12] = ["kB", "KB", "MB", "GB", "TB", "PB", "KiB", "kiB", "MiB", "GiB", "TiB", "PiB"];
-/// Fills the second position of a wide character.
-const WIDE_FILLER: char = '\0';
+/// Fills the positions after the first one of a character that takes several.
+const FILLER: char = '\0';
 /// Characters that take two positions in a terminal: CJK, Hangul, full width forms and emoji.
 const WIDE_RANGES: [(char, char); 6] = [
     ('\u{1100}', '\u{115f}'),
@@ -20,11 +20,13 @@ const WIDE_RANGES: [(char, char); 6] = [
     ('\u{1f300}', '\u{3fffd}'),
 ];
 
-/// Commands do not agree on this: `df` counts the positions of the terminal and `docker` the characters.
+/// Commands do not agree on this: `docker` counts the characters, `df` the positions of the terminal
+/// and `lsof` the bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Measure {
     Characters,
     Positions,
+    Bytes,
 }
 
 /// A run of characters without spaces. `end` is the position after the last one.
@@ -71,9 +73,17 @@ impl<'a> Line<'a> {
         self.placed.as_ref().map_or(self.text.len(), |placed| placed.chars.len())
     }
 
+    pub fn has_tabs(&self) -> bool {
+        self.source.contains('\t')
+    }
+
+    pub fn starts_with_tab(&self) -> bool {
+        self.source.starts_with('\t')
+    }
+
     /// The text between tabs, if the line has any.
     pub fn tabbed_cells(&self) -> Option<Vec<&'a str>> {
-        self.source.contains('\t').then(|| self.source.split('\t').map(str::trim).collect())
+        self.has_tabs().then(|| self.source.split('\t').map(str::trim).collect())
     }
 
     pub fn is_blank(&self) -> bool {
@@ -169,8 +179,13 @@ pub fn remove_escapes(input: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
-pub fn has_wide_characters(input: &str) -> bool {
-    input.chars().any(is_wide)
+fn positions(c: char, measure: Measure) -> usize {
+    match measure {
+        Measure::Characters => 1,
+        Measure::Positions if is_wide(c) => 2,
+        Measure::Positions => 1,
+        Measure::Bytes => c.len_utf8(),
+    }
 }
 
 /// The positions that a text takes in a terminal.
@@ -197,8 +212,8 @@ fn place(source: &str, measure: Measure) -> (String, Placed) {
         }
         placed.push(c, text.len());
         text.push(c);
-        if measure == Measure::Positions && is_wide(c) {
-            placed.push(WIDE_FILLER, text.len());
+        for _ in 1..positions(c, measure) {
+            placed.push(FILLER, text.len());
         }
     }
     placed.offsets.push(text.len());

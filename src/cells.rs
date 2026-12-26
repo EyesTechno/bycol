@@ -34,18 +34,37 @@ pub fn split_rows<'a>(columns: &[Column], rows: &[&'a Line]) -> Cells<'a> {
     let (straight, pushed): (Vec<&Line>, Vec<&Line>) = rows.iter().partition(|row| lines_up(columns, row));
     let usage = if pushed.is_empty() { Vec::new() } else { measure_usage(columns, &straight) };
     let mut cells = Cells { rows: Vec::with_capacity(rows.len()), doubtful_lines: Vec::new() };
-    for row in rows {
-        if let Some(values) = cut_row(columns, row) {
+    let mut rows = rows.iter().copied().peekable();
+    while let Some(mut row) = rows.next() {
+        let first_value = rows.next_if(|next| is_wrapped(columns, row, next)).map(|next| {
+            let first_value = row.text().trim();
+            row = next;
+            first_value
+        });
+        if let Some(mut values) = cut_row(columns, row) {
+            values[0] = first_value.unwrap_or(values[0]);
             cells.rows.push(Row { line: row.number, cells: values });
             continue;
         }
-        let (values, cost) = fit_words(columns, &usage, row);
+        let (mut values, cost) = fit_words(columns, &usage, row);
+        values[0] = first_value.unwrap_or(values[0]);
         cells.rows.push(Row { line: row.number, cells: values });
         if cost >= DOUBTFUL_COST {
             cells.doubtful_lines.push(row.number);
         }
     }
     cells
+}
+
+/// Old versions of `df` write a long name alone, and the rest of its row in the next line.
+fn is_wrapped(columns: &[Column], row: &Line, next: &Line) -> bool {
+    let Some(second) = columns.get(1) else {
+        return false;
+    };
+    let is_long_name = row.len() >= second.start && row.is_filled(0) && row.words().len() == 1;
+    is_long_name
+        && !(0..second.start).any(|position| next.is_filled(position))
+        && next.words().len() + 1 >= columns.len()
 }
 
 /// How many words of the first rows start or end where a header does.

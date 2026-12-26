@@ -6,6 +6,7 @@
 
 use std::mem;
 
+use crate::headless::{read_headless, ENOUGH_ROWS};
 use crate::input::Batch;
 use crate::options::Options;
 use crate::output::{Format, Writer};
@@ -63,7 +64,7 @@ impl<'o> Stream<'o> {
         let new_lines = mem::take(&mut self.waiting);
         let text = if self.context.is_empty() { new_lines } else { self.context.text() + &new_lines };
         let lines = read_lines(&text, find_measure(&text, &self.wanted));
-        let tables = read_tables(&lines, &self.wanted);
+        let tables = if self.options.headless { read_headless(&lines) } else { read_tables(&lines, &self.wanted) };
         let old_lines = self.context.len();
 
         let can_wait = self.writer.is_none() && !batch.is_last;
@@ -90,6 +91,9 @@ impl<'o> Stream<'o> {
         let mut warnings = Vec::from_iter(self.warn_of_lines(&tables, old_lines));
         warnings.extend(self.warn_of_columns(&picked.uncompared));
         warnings.extend(self.warn_of_change(&picked, old_lines));
+        if self.options.headless && !tables.are_clear() {
+            warnings.push(format!("with fewer than {ENOUGH_ROWS} rows the columns can be wrong. See them with --list"));
+        }
         let mut output = self.write(&picked, old_lines)?;
         if batch.is_last {
             output.push_str(&self.writer.as_ref().map(Writer::finish).unwrap_or_default());
@@ -103,7 +107,7 @@ impl<'o> Stream<'o> {
     fn write(&mut self, picked: &Picked, old_lines: usize) -> Result<String, String> {
         let options = self.options;
         let writer = self.writer.get_or_insert_with(|| {
-            let with_header = options.header.unwrap_or(picked.names.len() > 1);
+            let with_header = options.header.unwrap_or(picked.names.len() > 1 && !options.headless);
             Writer::new(options.format, &picked.names, with_header)
         });
         if !writer.has_names(&picked.names) {
@@ -165,7 +169,11 @@ impl<'o> Stream<'o> {
     }
 
     fn warn_of_unread_lines(&self) -> Option<String> {
-        (self.unread_lines > 0).then(|| format!("{} lines after the table were not read", self.unread_lines))
+        match self.unread_lines {
+            0 => None,
+            1 => Some("a line that is not a row of the table was not read".to_string()),
+            count => Some(format!("{count} lines that are not rows of the table were not read")),
+        }
     }
 }
 

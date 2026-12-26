@@ -43,13 +43,15 @@ netstat -an | bycol 'foreign address' -w state=established
 docker images | bycol --json                      # all the columns
 vmstat 1 | bycol free us                          # the rows appear as they come
 lsof -i | bycol --list                            # which columns are there?
+docker images | bycol size repository | sort -h   # the smallest first, under the header
 ```
 
 - **Names:** case, spaces and symbols do not matter, and the start of a name is enough: `container-id`, `cpu`, `mounted`. A number works too, for columns without a name.
 - **Conditions:** `=` and `!=` compare the whole value, `~` and `!~` look for a part of it. `<`, `>`, `<=` and `>=` understand numbers, `80%`, `1.5G`, `1,5G`, `142 MB`, `3d2h` and `3 weeks ago`. With several `-w`, a row must meet all of them.
 - **Output:** aligned, `--tsv`, `--csv` or `--json`.
+- **Without a header:** with `--headless`, the columns are numbers: `ls -l | bycol --headless 5 9 -w '5>1000000'`. A name with spaces is one value, unless all the names have a space in the same place: `--list` shows it.
 
-It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`), tabs, titles before the header (`netstat`), and several tables with the same columns (`kubectl get all`).
+It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`), tabs, titles before the header (`netstat`), headers of two lines (`iostat` on macOS), rows cut in two lines (old versions of `df`), and several tables with the same columns (`kubectl get all`).
 
 ## When it is not sure, it says so
 
@@ -82,9 +84,9 @@ The differences with jc that are real mistakes are mostly in `lsof`, when a colu
 
 ## What it does not do
 
-- Tables without a header, such as `ls -l`.
-- Rows that continue in the next line, as in `ss -i` or old versions of `df`: `bycol` reads each line as a row.
-- Headers of two lines, as in `iostat` on macOS, unless you ask for names that are in the second one.
+- Read what `ss -i` writes under each socket. It leaves those lines out, and says how many.
+- Tables without a header whose values do not line up, such as `ping`.
+- Compare a number without a unit with a size: `rss>1G` is an error in `ps`, because its numbers can be bytes or kilobytes.
 - Guess a value that the command has cut. If the command can give you exact data, with `docker --format`, `kubectl -o` or `--json`, that is safer in a script that deletes things.
 
 ## Development
