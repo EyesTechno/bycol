@@ -1,5 +1,7 @@
 //! Conditions on the rows, such as `status~up` or `use%>80`.
 
+use crate::number::{find_decimal_mark, is_ambiguous, read_number, split_number, DecimalMark};
+
 const KIBI: f64 = 1024.0;
 const KILO: f64 = 1000.0;
 /// The two-character operators go first, so that `>=` is not read as `>`.
@@ -31,6 +33,8 @@ pub struct Condition {
     pub column: String,
     operator: Operator,
     value: String,
+    /// The value as a quantity, for the operators that compare quantities.
+    quantity: Option<Quantity>,
 }
 
 /// What a value measures. Only values that measure the same can be compared.
@@ -50,39 +54,38 @@ impl Condition {
         let Some((position, symbol, operator)) = first else {
             return Err(format!("'{text}' is not a condition. Example: 'status~up' or 'size>1G'"));
         };
-        let condition = Condition {
-            column: text[..position].trim().to_string(),
-            operator: *operator,
-            value: text[position + symbol.len()..].trim().to_string(),
-        };
-        if condition.column.is_empty() {
+        let column = text[..position].trim().to_string();
+        if column.is_empty() {
             return Err(format!("'{text}' has no column name before '{symbol}'"));
         }
-        if condition.compares_quantities() && parse_quantity(&condition.value).is_none() {
-            return Err(format!("'{}' is not a number, a size or a time", condition.value));
-        }
-        Ok(condition)
+        let value = text[position + symbol.len()..].trim().to_string();
+        let quantity = if operator.compares_quantities() { Some(parse_wanted_quantity(&value)?) } else { None };
+        Ok(Condition { column, operator: *operator, value, quantity })
     }
 
-    /// `None` if the cell cannot be compared with the value.
-    pub fn accepts(&self, cell: &str) -> Option<bool> {
-        let cell_text = cell.to_lowercase();
-        let value_text = self.value.to_lowercase();
+    /// Tells which of the cells of a column meet the condition: `None` for a cell that cannot be
+    /// compared with the value. `other_cells` are the rest of the table.
+    pub fn check<'a>(&self, cells: &[&str], other_cells: impl Iterator<Item = &'a str>) -> Vec<Option<bool>> {
+        let Some(wanted) = self.quantity else {
+            return cells.iter().map(|cell| Some(self.accepts_text(cell))).collect();
+        };
+        let mark = decimal_mark(cells, other_cells);
+        cells.iter().map(|cell| self.accepts_quantity(parse_quantity(cell, mark)?, wanted)).collect()
+    }
+
+    fn accepts_text(&self, cell: &str) -> bool {
+        let cell = cell.to_lowercase();
+        let value = self.value.to_lowercase();
         match self.operator {
-            Operator::Equal => Some(cell_text == value_text),
-            Operator::NotEqual => Some(cell_text != value_text),
-            Operator::Contains => Some(cell_text.contains(&value_text)),
-            Operator::NotContains => Some(!cell_text.contains(&value_text)),
-            _ => self.compare(cell),
+            Operator::Equal => cell == value,
+            Operator::NotEqual => cell != value,
+            Operator::NotContains => !cell.contains(&value),
+            _ => cell.contains(&value),
         }
     }
 
-    fn compares_quantities(&self) -> bool {
-        matches!(self.operator, Operator::More | Operator::Less | Operator::AtLeast | Operator::AtMost)
-    }
-
-    fn compare(&self, cell: &str) -> Option<bool> {
-        let (cell, value) = match (parse_quantity(cell)?, parse_quantity(&self.value)?) {
+    fn accepts_quantity(&self, cell: Quantity, wanted: Quantity) -> Option<bool> {
+        let (cell, wanted) = match (cell, wanted) {
             (Quantity::Number(a), Quantity::Number(b)) => (a, b),
             (Quantity::Bytes(a), Quantity::Bytes(b)) => (a, b),
             (Quantity::Seconds(a), Quantity::Seconds(b)) => (a, b),
@@ -91,31 +94,54 @@ impl Condition {
             _ => return None,
         };
         Some(match self.operator {
-            Operator::More => cell > value,
-            Operator::Less => cell < value,
-            Operator::AtLeast => cell >= value,
-            _ => cell <= value,
+            Operator::More => cell > wanted,
+            Operator::Less => cell < wanted,
+            Operator::AtLeast => cell >= wanted,
+            _ => cell <= wanted,
         })
     }
 }
 
-/// Reads the first word of `85%`, `1.5G`, `364MB`, `5h26m` or `3 (2m ago)`.
-fn parse_quantity(text: &str) -> Option<Quantity> {
-    let word = text.split_whitespace().next()?;
-    let (number, unit) = split_number(word)?;
+impl Operator {
+    fn compares_quantities(self) -> bool {
+        matches!(self, Operator::More | Operator::Less | Operator::AtLeast | Operator::AtMost)
+    }
+}
+
+/// The decimal mark of a column. If its own values do not tell and there are decimal commas in
+/// other columns, `1,024` stays in doubt.
+fn decimal_mark<'a>(cells: &[&str], other_cells: impl Iterator<Item = &'a str>) -> DecimalMark {
+    let own = find_decimal_mark(cells.iter().copied());
+    let is_in_doubt = own == DecimalMark::Unknown && cells.iter().any(|cell| is_ambiguous(split_number(cell).0));
+    if !is_in_doubt {
+        return own;
+    }
+    match find_decimal_mark(other_cells) {
+        DecimalMark::Comma | DecimalMark::Mixed => DecimalMark::Mixed,
+        _ => DecimalMark::Unknown,
+    }
+}
+
+fn parse_wanted_quantity(value: &str) -> Result<Quantity, String> {
+    if is_ambiguous(split_number(value).0) {
+        return Err(format!("'{value}' can be two numbers. Write it without the comma, or with a point"));
+    }
+    let quantity = parse_quantity(value, DecimalMark::Unknown);
+    quantity.ok_or_else(|| format!("'{value}' is not a number, a size or a time"))
+}
+
+/// Reads the first word of `85%`, `1.5G`, `1,5G`, `364MB`, `5h26m` or `3 (2m ago)`.
+fn parse_quantity(text: &str, mark: DecimalMark) -> Option<Quantity> {
+    let word = text.split(' ').next()?;
+    let (number, unit) = split_number(word);
+    let number = read_number(number, mark)?;
     if unit.is_empty() || unit == "%" {
         return Some(Quantity::Number(number));
     }
     if let Some(size) = byte_unit(unit) {
         return Some(Quantity::Bytes(number * size));
     }
-    parse_seconds(word).map(Quantity::Seconds)
-}
-
-fn split_number(text: &str) -> Option<(f64, &str)> {
-    let digits_end = text.find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-' | '+')).unwrap_or(text.len());
-    let number = text[..digits_end].parse().ok()?;
-    Some((number, &text[digits_end..]))
+    parse_seconds(word, mark).map(Quantity::Seconds)
 }
 
 /// `M` and `MiB` are 1024 × 1024, as in `df` and `ls`. `MB` is 1,000,000, as in Docker.
@@ -140,11 +166,11 @@ fn byte_unit(unit: &str) -> Option<f64> {
 }
 
 /// Reads times such as `90s`, `5h26m` or `2d11h`, as kubectl writes them.
-fn parse_seconds(text: &str) -> Option<f64> {
+fn parse_seconds(text: &str, mark: DecimalMark) -> Option<f64> {
     let mut rest = text;
     let mut total = 0.0;
     while !rest.is_empty() {
-        let (number, unit) = split_number(rest)?;
+        let (number, unit) = split_number(rest);
         let seconds = match unit.chars().next()? {
             's' => 1.0,
             'm' => 60.0,
@@ -153,7 +179,7 @@ fn parse_seconds(text: &str) -> Option<f64> {
             'y' => 365.0 * 86_400.0,
             _ => return None,
         };
-        total += number * seconds;
+        total += read_number(number, mark)? * seconds;
         rest = &unit[1..];
     }
     Some(total)
@@ -164,7 +190,7 @@ mod tests {
     use super::*;
 
     fn accepts(condition: &str, cell: &str) -> Option<bool> {
-        Condition::parse(condition).unwrap().accepts(cell)
+        Condition::parse(condition).unwrap().check(&[cell], std::iter::empty())[0]
     }
 
     #[test]
@@ -193,6 +219,20 @@ mod tests {
     }
 
     #[test]
+    fn decimal_commas_are_read() {
+        assert_eq!(accepts("size>1.5G", "1,8T"), Some(true));
+        assert_eq!(accepts("size>1,5G", "1.2G"), Some(false));
+        assert_eq!(accepts("%cpu>=30,7", "30,74"), Some(true));
+    }
+
+    #[test]
+    fn decimal_commas_in_other_columns_leave_a_doubt() {
+        let condition = Condition::parse("blocks>5").unwrap();
+        assert_eq!(condition.check(&["1,024", "7"], ["3,14"].into_iter()), [None, Some(true)]);
+        assert_eq!(condition.check(&["1,024", "7"], ["3.14"].into_iter()), [Some(true), Some(true)]);
+    }
+
+    #[test]
     fn a_size_and_a_time_cannot_be_compared() {
         assert_eq!(accepts("age>1G", "5m"), None);
         assert_eq!(accepts("age>1d", "<none>"), None);
@@ -203,5 +243,6 @@ mod tests {
         assert!(Condition::parse("running").is_err());
         assert!(Condition::parse("=running").is_err());
         assert!(Condition::parse("size>big").is_err());
+        assert!(Condition::parse("size>1,024").is_err());
     }
 }

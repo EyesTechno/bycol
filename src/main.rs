@@ -5,8 +5,10 @@ mod cells;
 mod filter;
 mod layout;
 mod names;
+mod number;
 mod options;
 mod output;
+mod pick;
 mod ruled;
 mod table;
 mod text;
@@ -47,7 +49,12 @@ fn run() -> Result<(), String> {
     if options.list {
         return tables.tables.iter().try_for_each(|table| print(&list_columns(table)));
     }
-    print(&pick(&tables.tables, &options)?)
+    let picked = pick::pick(&tables.tables, &options)?;
+    for column in &picked.uncompared {
+        eprintln!("bycol: {column}");
+    }
+    let with_header = options.header.unwrap_or(picked.names.len() > 1);
+    print(&output::write(options.format, &picked.names, &picked.rows, with_header))
 }
 
 /// The names that the header must have. Numbers do not help to find it.
@@ -66,45 +73,6 @@ fn list_columns(table: &Table) -> String {
         })
         .collect();
     output::write(Format::Aligned, &headings, &rows, true)
-}
-
-/// The chosen columns of the rows that meet the conditions, of all the tables together.
-fn pick(tables: &[Table], options: &Options) -> Result<String, String> {
-    let mut names = Vec::new();
-    let mut rows = Vec::new();
-    for table in tables {
-        let chosen = choose_columns(table, &options.columns)?;
-        rows.extend(
-            matching_rows(table, options)?
-                .into_iter()
-                .map(|row| chosen.iter().map(|index| row[*index].clone()).collect()),
-        );
-        if names.is_empty() {
-            names = chosen.iter().map(|index| table.names[*index].clone()).collect();
-        }
-    }
-    let with_header = options.header.unwrap_or(names.len() > 1);
-    Ok(output::write(options.format, &names, &rows, with_header))
-}
-
-fn choose_columns(table: &Table, wanted: &[String]) -> Result<Vec<usize>, String> {
-    if wanted.is_empty() {
-        return Ok((0..table.names.len()).collect());
-    }
-    wanted.iter().map(|name| names::find_column(&table.names, name)).collect()
-}
-
-fn matching_rows<'a>(table: &'a Table, options: &Options) -> Result<Vec<&'a Vec<String>>, String> {
-    let mut rows: Vec<&Vec<String>> = table.rows.iter().collect();
-    for condition in &options.conditions {
-        let index = names::find_column(&table.names, &condition.column)?;
-        let answers: Vec<Option<bool>> = rows.iter().map(|row| condition.accepts(&row[index])).collect();
-        if !rows.is_empty() && answers.iter().all(Option::is_none) {
-            return Err(format!("no value of {} can be compared, such as '{}'", table.names[index], rows[0][index]));
-        }
-        rows = rows.into_iter().zip(answers).filter(|(_, answer)| *answer == Some(true)).map(|(row, _)| row).collect();
-    }
-    Ok(rows)
 }
 
 /// The result goes to the standard output, and what may be wrong with it to the standard error.

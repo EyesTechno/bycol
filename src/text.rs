@@ -1,5 +1,7 @@
 //! Lines as the terminal shows them, and the words in them.
 
+use crate::number::NO_BREAK_SPACES;
+
 const TAB_WIDTH: usize = 8;
 const ESCAPE: char = '\u{1b}';
 /// Fills the second position of a wide character.
@@ -43,7 +45,16 @@ impl Line {
     }
 
     pub fn is_filled(&self, position: usize) -> bool {
-        self.chars.get(position).is_some_and(|c| !c.is_whitespace())
+        self.chars.get(position).is_some_and(|c| !c.is_whitespace() || self.is_inside_number(position))
+    }
+
+    /// True for the no-break space of `1 024`.
+    fn is_inside_number(&self, position: usize) -> bool {
+        let is_digit = |position: usize| self.chars.get(position).is_some_and(char::is_ascii_digit);
+        NO_BREAK_SPACES.contains(&self.chars[position])
+            && position > 0
+            && is_digit(position - 1)
+            && is_digit(position + 1)
     }
 
     pub fn words(&self) -> Vec<Word> {
@@ -153,6 +164,12 @@ mod tests {
         let line = &read_lines("日本 x", Measure::Positions)[0];
         assert_eq!(line.words()[1].start, 5);
         assert_eq!(line.slice(0, 4), "日本");
+    }
+
+    #[test]
+    fn a_no_break_space_only_joins_digits() {
+        let line = &read_lines("1\u{202f}024\u{a0}kB", Measure::Characters)[0];
+        assert_eq!(line.words(), [Word { start: 0, end: 5 }, Word { start: 6, end: 8 }]);
     }
 
     #[test]
