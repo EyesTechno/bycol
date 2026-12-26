@@ -1,0 +1,224 @@
+//! Runs the program on the output of real commands.
+
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+const DOCKER_PS: &str = "\
+CONTAINER ID   IMAGE          COMMAND                  CREATED        STATUS                     PORTS                    NAMES
+5f2c1d0a9b8e   postgres:17    \"docker-entrypoint.s…\"   3 weeks ago    Up 3 days                  0.0.0.0:5432->5432/tcp   shop-db
+c71e4b6d2a90   shop/api:2.1   \"node server.js\"         2 hours ago    Exited (1) 2 minutes ago                            shop-api
+";
+
+const KUBECTL_PODS: &str = "\
+NAMESPACE     NAME                       READY   STATUS             RESTARTS      AGE
+kube-system   coredns-6d4b75cb6d-7xk2p   1/1     Running            0             41d
+shop          api-7d9f8c6b5-zt8wn        0/1     CrashLoopBackOff   5 (32s ago)   3d2h
+shop          ledger-0                   1/1     Running            0             19h
+";
+
+const KUBECTL_GET_ALL: &str = "\
+NAME        READY   STATUS
+pod/api-0   1/1     Running
+
+NAME          TYPE        CLUSTER-IP
+service/api   ClusterIP   10.0.0.7
+";
+
+/// A long value in VSZ pushes the ones after it.
+const PS_AUX: &str = "\
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root           1  0.0  0.0   2480  1120 ?        Ss   10:02   0:00 sleep infinity
+postgres      71  0.3  1.2 1187245672 98312 ?    Ssl  10:02   1:14 postgres: writer process
+www           93 12.5  0.4 412040 36100 pts/0    R+   10:05   0:09 nginx: worker process
+";
+
+const DF: &str = "\
+Filesystem      Size  Used Avail Use% Mounted on
+overlay        1007G   20G  937G   3% /
+tmpfs            64M     0   64M   0% /dev
+/dev/vda1        59G   52G  4.1G  93% /mnt/my disk
+";
+
+const FREE: &str = r"               total        used        free      shared  buff/cache   available
+Mem:         8025424     1479776     3217684       25320     3556308     6545648
+Swap:        1048572       43560     1005012
+";
+
+const NETSTAT: &str = "\
+Active Internet connections (w/o servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State
+tcp        0      0 10.0.0.5:22             10.0.0.9:51234          ESTABLISHED
+udp        0      0 10.0.0.5:68             10.0.0.1:67
+";
+
+const PSQL: &str = r" id |    name     | city
+----+-------------+-------
+  1 | Ana Núñez   | Vigo
+  2 | Leo         |
+(2 rows)
+";
+
+fn run(input: &str, arguments: &[&str]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bycol"))
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The program may end before it reads anything, for example with a wrong option.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+fn output(input: &str, arguments: &[&str]) -> String {
+    let output = run(input, arguments);
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{errors}");
+    assert_eq!(errors, "");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn failure(input: &str, arguments: &[&str]) -> String {
+    let output = run(input, arguments);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn several_columns_are_a_table() {
+    let table = output(DOCKER_PS, &["names", "status"]);
+    assert_eq!(table, "NAMES     STATUS\nshop-db   Up 3 days\nshop-api  Exited (1) 2 minutes ago\n");
+}
+
+#[test]
+fn one_column_is_only_its_values() {
+    assert_eq!(output(DOCKER_PS, &["container-id", "-w", "status~exited"]), "c71e4b6d2a90\n");
+    assert_eq!(output(DOCKER_PS, &["names", "--header"]), "NAMES\nshop-db\nshop-api\n");
+}
+
+#[test]
+fn an_empty_cell_does_not_move_the_next_ones() {
+    assert_eq!(output(DOCKER_PS, &["ports", "names", "--tsv", "--no-header"]).lines().nth(1), Some("\tshop-api"));
+}
+
+#[test]
+fn a_header_without_rows_gives_nothing() {
+    let header = DOCKER_PS.lines().next().unwrap();
+    assert_eq!(output(header, &["container id"]), "");
+    assert_eq!(output(header, &["--json"]), "[]\n");
+}
+
+#[test]
+fn a_note_in_a_cell_stays_in_it() {
+    let table = output(KUBECTL_PODS, &["name", "restarts", "age", "-w", "restarts>0"]);
+    assert_eq!(table, "NAME                 RESTARTS     AGE\napi-7d9f8c6b5-zt8wn  5 (32s ago)  3d2h\n");
+}
+
+#[test]
+fn conditions_add_up() {
+    assert_eq!(output(KUBECTL_PODS, &["name", "-w", "status=running", "-w", "age<1d"]), "ledger-0\n");
+}
+
+#[test]
+fn a_long_value_does_not_break_its_row() {
+    let table = output(PS_AUX, &["pid,vsz,rss,tty,command", "--tsv", "--no-header"]);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines[1], "71\t1187245672\t98312\t?\tpostgres: writer process");
+    assert_eq!(lines[2], "93\t412040\t36100\tpts/0\tnginx: worker process");
+}
+
+#[test]
+fn the_last_column_can_have_spaces() {
+    assert_eq!(output(DF, &["mounted", "-w", "use%>90"]), "/mnt/my disk\n");
+    assert_eq!(output(DF, &["filesystem", "-w", "size<1G"]), "tmpfs\n");
+}
+
+#[test]
+fn a_column_without_a_name_is_kept() {
+    assert_eq!(output(FREE, &["1", "available", "--csv"]), ",available\nMem:,6545648\nSwap:,\n");
+}
+
+#[test]
+fn a_title_before_the_header_is_skipped() {
+    assert_eq!(output(NETSTAT, &["foreign address", "-w", "state=established"]), "10.0.0.9:51234\n");
+}
+
+#[test]
+fn a_title_ends_the_table_before_it() {
+    let sockets = "Active domain sockets\nProto RefCnt Type       Path\nunix  2      DGRAM      /run/log1\n";
+    let output = run(&format!("{NETSTAT}{sockets}"), &["proto", "-w", "proto!=x"]);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "tcp\nudp\nunix\n");
+}
+
+#[test]
+fn a_command_after_the_time_is_its_own_column() {
+    let ps = "  PID       TIME COMMAND\n    1   15:23.64 /sbin/launchd\n   42    0:04.90 /usr/libexec/milod -x\n";
+    assert_eq!(output(ps, &["command"]), "/sbin/launchd\n/usr/libexec/milod -x\n");
+}
+
+#[test]
+fn tables_with_borders_are_read() {
+    assert_eq!(output(PSQL, &["name", "city", "--csv"]), "name,city\nAna Núñez,Vigo\nLeo,\n");
+}
+
+#[test]
+fn an_underlined_header_is_read() {
+    let pip_list = "Package    Version\n---------- -------\npip        25.3\nsetuptools 80.9.0\n";
+    assert_eq!(output(pip_list, &["version", "-w", "package=pip"]), "25.3\n");
+}
+
+#[test]
+fn tabs_between_columns_are_read() {
+    assert_eq!(
+        output("id\tfull name\tcity\n1\tAna\t\n2\tLeo Paz\tVigo\n", &["full", "city", "--csv"]),
+        "full name,city\nAna,\nLeo Paz,Vigo\n"
+    );
+}
+
+#[test]
+fn each_table_that_has_the_columns_is_read() {
+    let table = output(KUBECTL_GET_ALL, &["name"]);
+    assert_eq!(table, "pod/api-0\nservice/api\n");
+}
+
+#[test]
+fn windows_line_ends_and_colours_are_ignored() {
+    assert_eq!(output("NAME   STATE\r\n\u{1b}[32mweb\u{1b}[0m    up\r\n", &["state"]), "up\n");
+}
+
+#[test]
+fn json_has_the_names_of_the_header() {
+    let json = output(DOCKER_PS, &["container-id", "status", "--json", "-w", "names=shop-db"]);
+    assert_eq!(json, "[\n  {\"CONTAINER ID\": \"5f2c1d0a9b8e\", \"STATUS\": \"Up 3 days\"}\n]\n");
+}
+
+#[test]
+fn a_wrong_name_shows_the_columns() {
+    let error = failure(DF, &["free"]);
+    assert_eq!(
+        error,
+        "bycol: there is no column 'free'. The columns are: Filesystem, Size, Used, Avail, Use%, Mounted on\n"
+    );
+}
+
+#[test]
+fn a_comparison_without_sense_is_an_error() {
+    assert!(failure(KUBECTL_PODS, &["name", "-w", "status>3"]).contains("no value of STATUS can be compared"));
+}
+
+#[test]
+fn no_input_gives_no_rows() {
+    assert_eq!(output("", &["name"]), "");
+    assert_eq!(output("", &["--json"]), "[]\n");
+}
+
+#[test]
+fn a_row_that_does_not_line_up_is_reported() {
+    let output =
+        run("NAME   STATE   PORT\nweb    up      80\ndb     down    5432\n2 of 14 services shown\n", &["state"]);
+    assert!(output.status.success());
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(errors.starts_with("bycol: check line 4 of the input"), "{errors}");
+}

@@ -1,0 +1,92 @@
+# bycol
+
+Picks columns **by name** from the output of `docker`, `kubectl`, `ps`, `df` and any other command that prints a table.
+
+```console
+$ docker ps -a
+CONTAINER ID   IMAGE          COMMAND                  CREATED        STATUS                     PORTS                    NAMES
+5f2c1d0a9b8e   postgres:17    "docker-entrypoint.s…"   3 weeks ago    Up 3 days                  0.0.0.0:5432->5432/tcp   shop-db
+c71e4b6d2a90   shop/api:2.1   "node server.js"         2 hours ago    Exited (1) 2 minutes ago                            shop-api
+
+$ docker ps -a | awk '{print $11, $9}'
+ 
+shop-db days
+minutes (1)
+
+$ docker ps -a | bycol names status
+NAMES     STATUS
+shop-db   Up 3 days
+shop-api  Exited (1) 2 minutes ago
+```
+
+`awk` counts words, so a cell with spaces or an empty one moves everything after it. `bycol` looks at where the header and the values are.
+
+## Install
+
+With [Rust](https://rustup.rs) 1.80 or later:
+
+```bash
+cargo install --git https://github.com/EyesTechno/bycol
+```
+
+It is one program with no dependencies. It only reads its input: it opens no files and does not use the network.
+
+## Use
+
+```bash
+docker ps | bycol names status                    # several columns: a table
+docker ps -a | bycol names -w status~exited       # one column: only its values
+kubectl get pods -A | bycol name restarts age -w 'restarts>0'
+ps aux | bycol pid rss command -w 'rss>1000000'
+df -h | bycol 'mounted on' -w 'use%>=80'
+netstat -an | bycol 'foreign address' -w state=established
+docker images | bycol --json                      # all the columns
+lsof -i | bycol --list                            # which columns are there?
+```
+
+- **Names:** case, spaces and symbols do not matter, and the start of a name is enough: `container-id`, `cpu`, `mounted`. A number works too, for columns without a name.
+- **Conditions:** `=` and `!=` compare the whole value, `~` and `!~` look for a part of it. `<`, `>`, `<=` and `>=` understand numbers, `80%`, `1.5G` and `3d2h`. With several `-w`, a row must meet all of them.
+- **Output:** aligned, `--tsv`, `--csv` or `--json`.
+
+It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`), tabs, titles before the header (`netstat`), and several tables with the same columns (`kubectl get all`).
+
+## When it is not sure, it says so
+
+Some commands do not make room for a long value, and the rest of its row moves to the right. `bycol` puts each value back in the most likely column. If there is more than one way to read a row, it says which line to check, on the standard error:
+
+```
+bycol: check line 19, 117 of the input: it does not line up with the header
+```
+
+A wrong name is an error that lists the columns, with exit code 2.
+
+## How well it works
+
+Checked in December 2026 with outputs that were not used to write it:
+
+| Outputs | Result |
+| --- | --- |
+| 65 outputs of Linux and macOS commands from the tests of [jc](https://github.com/kellyjonbrazil/jc), against the values that jc expects | 99.8 % of 54,366 values equal at the first attempt, and 49 outputs without any difference. More than half of the values are from one long `lsof` |
+| 899 tables of `kubectl`, `docker` and `helm` pasted in 415 GitHub issues, against a cut at the header positions | 882 equal. In the other 17 I read the differences, and the simple cut was the wrong one. `awk '{print $N}'` gets 78 % of the 24,484 values |
+
+The differences with jc that are real mistakes are mostly in `lsof`, when a column is empty in a row that a long value has moved.
+
+## What it does not do
+
+- Tables without a header, such as `ls -l`.
+- Rows that continue in the next line, as in `ss -i` or old versions of `df`: `bycol` reads each line as a row.
+- Headers of two lines, as in `iostat` on macOS, unless you ask for names that are in the second one.
+- Endless outputs, such as `docker stats` or `vmstat 1`: it reads everything before it prints. A million lines take about 7 seconds.
+- Guess a value that the command has cut. If the command can give you exact data, with `docker --format`, `kubectl -o` or `--json`, that is safer in a script that deletes things.
+
+## Development
+
+```bash
+cargo test
+```
+
+`src/layout.rs` finds the columns, `src/cells.rs` cuts the rows and repairs the ones that moved, and `tests/commands.rs` runs the program on the output of real commands. If it reads a table wrongly, open an issue with the output, after taking out private names.
+
+## License
+
+[MIT](LICENSE)

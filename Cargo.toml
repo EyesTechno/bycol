@@ -1,0 +1,16 @@
+[package]
+name = "bycol"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Pick columns by name from the output of docker, kubectl, ps, df and any other command"
+license = "MIT"
+repository = "https://github.com/EyesTechno/bycol"
+keywords = ["cli", "awk", "columns", "table", "shell"]
+categories = ["command-line-utilities", "text-processing"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
