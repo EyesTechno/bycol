@@ -23,7 +23,20 @@ shop-api  Exited (1) 2 minutes ago
 
 ## Install
 
-With [Rust](https://rustup.rs) 1.80 or later:
+[Download the program](https://github.com/EyesTechno/bycol/releases/latest) for Linux, macOS or Windows and put it in a folder of your `PATH`. On Linux and macOS, this gets the right one:
+
+```bash
+case $(uname -sm) in
+  'Darwin arm64') target=aarch64-apple-darwin ;;
+  'Darwin x86_64') target=x86_64-apple-darwin ;;
+  'Linux aarch64') target=aarch64-unknown-linux-musl ;;
+  *) target=x86_64-unknown-linux-musl ;;
+esac
+curl -fsSL "https://github.com/EyesTechno/bycol/releases/latest/download/bycol-$target.tar.gz" | tar -xz
+sudo mkdir -p /usr/local/bin && sudo install "bycol-$target/bycol" /usr/local/bin/
+```
+
+Or build it with [Rust](https://rustup.rs) 1.80 or later:
 
 ```bash
 cargo install --git https://github.com/EyesTechno/bycol
