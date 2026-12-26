@@ -8,9 +8,16 @@ use crate::text::{Line, Word};
 const EMPTY_COST: f64 = 3.0;
 /// Several words in a column that has one word in every other row.
 const SEVERAL_WORDS_COST: f64 = 2.0;
+/// Two spaces or more inside a value, when the other rows have none there: they are two values.
+const WIDE_GAP_COST: f64 = 2.0;
+const WIDE_GAP: &str = "  ";
 /// Each position between a value and the place where it should be, up to a limit.
 const DISTANCE_COST: f64 = 0.2;
 const MAX_DISTANCE: usize = 8;
+/// With fewer rows, a gap that most of them have can still be between two values.
+const MIN_ROWS_WITH_GAPS: usize = 5;
+/// The share of the rows with a gap inside a value from which it is normal.
+const USUAL_SHARE: f64 = 0.5;
 /// More words than this in one cell are only looked for in the last column.
 const MAX_WORDS: usize = 12;
 /// Rows that are enough to compare two ways of counting positions.
@@ -28,11 +35,12 @@ pub struct Cells<'a> {
 struct Usage {
     filled: f64,
     several_words: f64,
+    wide_gaps: f64,
 }
 
 pub fn split_rows<'a>(columns: &[Column], rows: &[&'a Line]) -> Cells<'a> {
-    let (straight, pushed): (Vec<&Line>, Vec<&Line>) = rows.iter().partition(|row| lines_up(columns, row));
-    let usage = if pushed.is_empty() { Vec::new() } else { measure_usage(columns, &straight) };
+    let straight: Vec<&Line> = rows.iter().copied().filter(|row| lines_up(columns, row)).collect();
+    let usage = measure_usage(columns, &straight);
     let mut cells = Cells { rows: Vec::with_capacity(rows.len()), doubtful_lines: Vec::new() };
     let mut rows = rows.iter().copied().peekable();
     while let Some(mut row) = rows.next() {
@@ -41,19 +49,41 @@ pub fn split_rows<'a>(columns: &[Column], rows: &[&'a Line]) -> Cells<'a> {
             row = next;
             first_value
         });
-        if let Some(mut values) = cut_row(columns, row) {
-            values[0] = first_value.unwrap_or(values[0]);
-            cells.rows.push(Row { line: row.number, cells: values });
-            continue;
-        }
-        let (mut values, cost) = fit_words(columns, &usage, row);
+        let (mut values, is_doubtful) = read_row(columns, &usage, row);
         values[0] = first_value.unwrap_or(values[0]);
         cells.rows.push(Row { line: row.number, cells: values });
-        if cost >= DOUBTFUL_COST {
+        if is_doubtful {
             cells.doubtful_lines.push(row.number);
         }
     }
     cells
+}
+
+/// The values of a row, and true if they could be others.
+fn read_row<'a>(columns: &[Column], usage: &[Usage], row: &'a Line) -> (Vec<&'a str>, bool) {
+    let cut = cut_row(columns, row);
+    if let Some(values) = cut.as_ref().filter(|values| !joins_values(usage, values)) {
+        return (values.clone(), false);
+    }
+    let (values, cost) = fit_words(columns, usage, row);
+    match cut {
+        Some(cut) if joins_values(usage, &values) => (cut, true),
+        _ => (values, cost >= DOUBTFUL_COST),
+    }
+}
+
+/// True if two values seem to be together in one column: there is a gap between them that the other
+/// rows do not have, or another column is empty. The last column can have any text.
+fn joins_values(usage: &[Usage], values: &[&str]) -> bool {
+    let last = values.len() - 1;
+    let has_empty_value = values.iter().any(|value| value.is_empty());
+    let follows_empty_values = last >= 2 && values[last - 2..last].iter().all(|value| value.is_empty());
+    let has_strange_gap = |(index, value): (usize, &&str)| {
+        let is_strange =
+            if index == last { follows_empty_values } else { has_empty_value || usage[index].wide_gaps < USUAL_SHARE };
+        is_strange && value.contains(WIDE_GAP)
+    };
+    values.iter().enumerate().any(has_strange_gap)
 }
 
 /// Old versions of `df` write a long name alone, and the rest of its row in the next line.
@@ -119,12 +149,17 @@ fn measure_usage(columns: &[Column], rows: &[&Line]) -> Vec<Usage> {
         .iter()
         .map(|column| {
             if rows.is_empty() {
-                return Usage { filled: 1.0, several_words: 0.0 };
+                return Usage { filled: 1.0, several_words: 0.0, wide_gaps: 0.0 };
             }
             let values: Vec<&str> = rows.iter().map(|row| row.slice(column.start, column.end)).collect();
             let filled = values.iter().filter(|value| !value.is_empty()).count();
             let several_words = values.iter().filter(|value| value.contains(' ')).count();
-            Usage { filled: filled as f64 / total, several_words: several_words as f64 / total }
+            let wide_gaps = values.iter().filter(|value| value.contains(WIDE_GAP)).count();
+            Usage {
+                filled: filled as f64 / total,
+                several_words: several_words as f64 / total,
+                wide_gaps: if rows.len() < MIN_ROWS_WITH_GAPS { 0.0 } else { wide_gaps as f64 / total },
+            }
         })
         .collect()
 }
@@ -158,7 +193,11 @@ fn fit_words<'a>(columns: &[Column], usage: &[Usage], row: &'a Line) -> (Vec<&'a
             // The last column takes all the words that are left.
             let counts = if is_last { left..=left } else { 0..=left.min(MAX_WORDS) };
             for count in counts {
-                let (cost, shift) = cell_cost(column, &usage[index], &words[used..used + count], before.shift);
+                let cell = &words[used..used + count];
+                let (mut cost, shift) = cell_cost(column, &usage[index], cell, before.shift);
+                if !is_last && has_wide_gap(cell) {
+                    cost += WIDE_GAP_COST * (1.0 - usage[index].wide_gaps);
+                }
                 let step = Step { cost: before.cost + cost, count, shift };
                 if step.cost < steps[index + 1][used + count].cost {
                     steps[index + 1][used + count] = step;
@@ -182,6 +221,10 @@ fn read_steps<'a>(steps: &[Vec<Step>], row: &'a Line, words: &[Word]) -> Vec<&'a
     }
     values.reverse();
     values
+}
+
+fn has_wide_gap(words: &[Word]) -> bool {
+    words.windows(2).any(|pair| pair[1].start - pair[0].end >= WIDE_GAP.len())
 }
 
 /// The cost of a value in a column, and how far to the right of its place it is.
