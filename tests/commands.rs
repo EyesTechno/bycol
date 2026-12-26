@@ -39,6 +39,20 @@ tmpfs            64M     0   64M   0% /dev
 /dev/vda1        59G   52G  4.1G  93% /mnt/my disk
 ";
 
+const DF_SPANISH: &str = "\
+S.ficheros     Tamaño Usados  Disp Uso% Montado en
+/dev/vda1        1,8T   200G  1,6T  12% /media/Copia de seguridad
+/dev/vdb1         50G    46G  4,0G  92% /
+tmpfs            1,0G      0  1,0G   0% /dev/shm
+";
+
+/// `df -B "'1"` in French: a no-break space between the groups of digits.
+const DF_FRENCH: &str = "\
+Sys. de fichiers    blocs de 1B       Utilisé    Disponible Uti% Monté sur
+/dev/vda1        53\u{202f}687\u{202f}091\u{202f}200 5\u{202f}368\u{202f}709\u{202f}120 48\u{202f}318\u{202f}382\u{202f}080  10% /
+tmpfs                67\u{202f}108\u{202f}864             0    67\u{202f}108\u{202f}864   0% /dev
+";
+
 const FREE: &str = r"               total        used        free      shared  buff/cache   available
 Mem:         8025424     1479776     3217684       25320     3556308     6545648
 Swap:        1048572       43560     1005012
@@ -77,6 +91,13 @@ fn output(input: &str, arguments: &[&str]) -> String {
     assert!(output.status.success(), "{errors}");
     assert_eq!(errors, "");
     String::from_utf8(output.stdout).unwrap()
+}
+
+/// The rows, and the warning about them.
+fn output_with_warning(input: &str, arguments: &[&str]) -> (String, String) {
+    let output = run(input, arguments);
+    assert!(output.status.success());
+    (String::from_utf8(output.stdout).unwrap(), String::from_utf8(output.stderr).unwrap())
 }
 
 fn failure(input: &str, arguments: &[&str]) -> String {
@@ -133,6 +154,32 @@ fn a_long_value_does_not_break_its_row() {
 fn the_last_column_can_have_spaces() {
     assert_eq!(output(DF, &["mounted", "-w", "use%>90"]), "/mnt/my disk\n");
     assert_eq!(output(DF, &["filesystem", "-w", "size<1G"]), "tmpfs\n");
+}
+
+#[test]
+fn sizes_with_a_decimal_comma_are_compared() {
+    assert_eq!(output(DF_SPANISH, &["montado", "-w", "tamaño>100G"]), "/media/Copia de seguridad\n");
+    assert_eq!(output(DF_SPANISH, &["montado", "-w", "disp<=1,5G"]), "/dev/shm\n");
+}
+
+#[test]
+fn a_no_break_space_does_not_split_a_number() {
+    assert_eq!(output(DF_FRENCH, &["monté", "-w", "utilisé>1000000"]), "/\n");
+    assert_eq!(output(DF_FRENCH, &["blocs", "-w", "monté=/dev"]), "67\u{202f}108\u{202f}864\n");
+}
+
+#[test]
+fn a_comma_between_thousands_is_not_a_decimal_comma() {
+    let files = "NAME    SIZE\nold     1,024\nnew     12,345\nempty   512\n";
+    assert_eq!(output(files, &["name", "-w", "size>600"]), "old\nnew\n");
+}
+
+#[test]
+fn values_that_cannot_be_compared_are_reported_once_for_each_column() {
+    let images = "NAME   SIZE    AGE\nweb    1.2GB   3d\ndb     N/A     5d\nold    N/A     2d\nnone   -       1d\n";
+    let (names, warning) = output_with_warning(images, &["name", "-w", "size>1GB", "-w", "size<9GB", "-w", "age>1h"]);
+    assert_eq!(names, "web\n");
+    assert_eq!(warning, "bycol: 2 rows are left out, because their SIZE cannot be compared, such as 'N/A'\n");
 }
 
 #[test]

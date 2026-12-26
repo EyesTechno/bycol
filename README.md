@@ -45,7 +45,7 @@ lsof -i | bycol --list                            # which columns are there?
 ```
 
 - **Names:** case, spaces and symbols do not matter, and the start of a name is enough: `container-id`, `cpu`, `mounted`. A number works too, for columns without a name.
-- **Conditions:** `=` and `!=` compare the whole value, `~` and `!~` look for a part of it. `<`, `>`, `<=` and `>=` understand numbers, `80%`, `1.5G` and `3d2h`. With several `-w`, a row must meet all of them.
+- **Conditions:** `=` and `!=` compare the whole value, `~` and `!~` look for a part of it. `<`, `>`, `<=` and `>=` understand numbers, `80%`, `1.5G`, `1,5G` and `3d2h`. With several `-w`, a row must meet all of them.
 - **Output:** aligned, `--tsv`, `--csv` or `--json`.
 
 It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`), tabs, titles before the header (`netstat`), and several tables with the same columns (`kubectl get all`).
@@ -56,6 +56,12 @@ Some commands do not make room for a long value, and the rest of its row moves t
 
 ```
 bycol: check line 19, 117 of the input: it does not line up with the header
+```
+
+A row whose value cannot be compared is left out, and that is said too. So is `1,024` when other columns have decimal commas, because it can be two numbers:
+
+```
+bycol: 2 rows are left out, because their SIZE cannot be compared, such as 'N/A'
 ```
 
 A wrong name is an error that lists the columns, with exit code 2.
