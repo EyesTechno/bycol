@@ -1,7 +1,10 @@
 //! Runs the program on the output of real commands.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 const DOCKER_PS: &str = "\
 CONTAINER ID   IMAGE          COMMAND                  CREATED        STATUS                     PORTS                    NAMES
@@ -265,6 +268,30 @@ fn a_number_longer_than_the_ones_before_is_not_cut() {
     }
     processes.push_str("root 123456 job\n");
     assert_eq!(output(&processes, &["size", "-w", "name=job"]), "123456\n");
+}
+
+#[test]
+fn a_command_that_does_not_end_shows_its_rows() {
+    /// Only reached if the rows are not shown.
+    const TIMEOUT: Duration = Duration::from_secs(60);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bycol"))
+        .arg("mounted")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(DF.as_bytes()).unwrap();
+    let (sender, lines) = mpsc::channel();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    thread::spawn(move || output.lines().try_for_each(|line| sender.send(line.unwrap())));
+
+    assert_eq!(lines.recv_timeout(TIMEOUT).as_deref(), Ok("/"));
+    input.write_all(b"tmpfs            64M     0   64M   0% /run\n").unwrap();
+    drop(input);
+    let rest: Vec<String> = lines.iter().collect();
+    assert_eq!(rest, ["/dev", "/mnt/my disk", "/run"]);
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]

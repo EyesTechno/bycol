@@ -44,10 +44,16 @@ pub struct Column {
     pub end: usize,
 }
 
-pub fn find_columns(header: &Line, rows: &[&Line]) -> Vec<Column> {
+pub struct Layout {
+    pub columns: Vec<Column>,
+    /// False if the rows do not tell where a name ends and the next one starts.
+    pub is_clear: bool,
+}
+
+pub fn find_layout(header: &Line, rows: &[&Line]) -> Layout {
     let rows = &rows[..rows.len().min(SAMPLE_ROWS)];
     let row_words: Vec<Vec<Word>> = rows.iter().map(|row| row.words()).collect();
-    let mut names = header_names(header, rows, &row_words);
+    let (mut names, is_clear) = header_names(header, rows, &row_words);
     if let Some(unnamed) = unnamed_first_column(&names, &row_words) {
         names.insert(0, unnamed);
     }
@@ -55,7 +61,7 @@ pub fn find_columns(header: &Line, rows: &[&Line]) -> Vec<Column> {
     let cuts: Vec<usize> = (1..names.len())
         .map(|next| find_cut((names[next - 1], aligns[next - 1]), (names[next], aligns[next]), rows))
         .collect();
-    (0..names.len())
+    let columns = (0..names.len())
         .map(|index| Column {
             name: header.slice(names[index].start, names[index].end).to_string(),
             header: names[index],
@@ -63,7 +69,8 @@ pub fn find_columns(header: &Line, rows: &[&Line]) -> Vec<Column> {
             start: if index == 0 { 0 } else { cuts[index - 1] },
             end: cuts.get(index).copied().unwrap_or(usize::MAX),
         })
-        .collect()
+        .collect();
+    Layout { columns, is_clear }
 }
 
 /// What the rows say about two words of the header with one space between them.
@@ -74,8 +81,9 @@ enum Evidence {
     Unknown,
 }
 
-/// Joins the words of the header that form one name, such as `CONTAINER ID`.
-fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> Vec<Word> {
+/// Joins the words of the header that form one name, such as `CONTAINER ID`. The answer is false if
+/// the rows do not tell for some of them.
+fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> (Vec<Word>, bool) {
     let mut words = header.words();
     if words.len() > 1 && header.slice(words[0].start, words[0].end) == COMMENT_MARK {
         words.remove(0);
@@ -99,7 +107,7 @@ fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> Vec<W
             _ => names.push(*word),
         }
     }
-    names
+    (names, !evidence.contains(&Evidence::Unknown))
 }
 
 fn is_wide_gap(left: Word, right: Word) -> bool {

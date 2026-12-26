@@ -41,6 +41,7 @@ ps aux | bycol pid rss command -w 'rss>1000000'
 df -h | bycol 'mounted on' -w 'use%>=80'
 netstat -an | bycol 'foreign address' -w state=established
 docker images | bycol --json                      # all the columns
+vmstat 1 | bycol free us                          # the rows appear as they come
 lsof -i | bycol --list                            # which columns are there?
 ```
 
@@ -64,6 +65,8 @@ A row whose value cannot be compared is left out, and that is said too. So is `1
 bycol: 2 rows are left out, because their SIZE cannot be compared, such as 'N/A'
 ```
 
+With a command that does not end, the rows appear each time that it stops for 0.3 seconds, once the columns are clear. If later rows show that an earlier one was read wrongly, it says which one.
+
 A wrong name is an error that lists the columns, with exit code 2.
 
 ## How well it works
@@ -82,7 +85,6 @@ The differences with jc that are real mistakes are mostly in `lsof`, when a colu
 - Tables without a header, such as `ls -l`.
 - Rows that continue in the next line, as in `ss -i` or old versions of `df`: `bycol` reads each line as a row.
 - Headers of two lines, as in `iostat` on macOS, unless you ask for names that are in the second one.
-- Endless outputs, such as `docker stats` or `vmstat 1`: it reads everything before it prints. A million lines take less than two seconds.
 - Guess a value that the command has cut. If the command can give you exact data, with `docker --format`, `kubectl -o` or `--json`, that is safer in a script that deletes things.
 
 ## Development
