@@ -45,7 +45,7 @@ lsof -i | bycol --list                            # which columns are there?
 ```
 
 - **Names:** case, spaces and symbols do not matter, and the start of a name is enough: `container-id`, `cpu`, `mounted`. A number works too, for columns without a name.
-- **Conditions:** `=` and `!=` compare the whole value, `~` and `!~` look for a part of it. `<`, `>`, `<=` and `>=` understand numbers, `80%`, `1.5G`, `1,5G` and `3d2h`. With several `-w`, a row must meet all of them.
+- **Conditions:** `=` and `!=` compare the whole value, `~` and `!~` look for a part of it. `<`, `>`, `<=` and `>=` understand numbers, `80%`, `1.5G`, `1,5G`, `142 MB`, `3d2h` and `3 weeks ago`. With several `-w`, a row must meet all of them.
 - **Output:** aligned, `--tsv`, `--csv` or `--json`.
 
 It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`), tabs, titles before the header (`netstat`), and several tables with the same columns (`kubectl get all`).
