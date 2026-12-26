@@ -11,8 +11,7 @@ const MIN_ROWS_TO_MOVE: usize = 10;
 /// Some headers are written as a comment: `# Time  UID  PID`.
 const COMMENT_MARK: &str = "#";
 /// Names whose words are often over separate values, or over none.
-const KNOWN_NAMES: [&str; 8] = [
-    "Mounted on",
+const KNOWN_NAMES: [&str; 7] = [
     "Local Address",
     "Foreign Address",
     "Local Address:Port",
@@ -22,9 +21,13 @@ const KNOWN_NAMES: [&str; 8] = [
     "BLOCK I/O",
 ];
 
+/// `Mounted on`, `Monté sur`, `Sys. de fichiers`: these are always between or after the other words of a name.
+const JOINING_WORDS: [&str; 8] = ["on", "de", "sur", "auf", "en", "su", "di", "em"];
 /// These are never the second word of a name. The dates of some languages move the values of
-/// `ps` on macOS, and then the rows cannot tell.
-const OWN_COLUMN_NAMES: [&str; 2] = ["COMMAND", "CMD"];
+/// `ps` on macOS, and one long number is enough when there is a single row.
+const OWN_COLUMN_NAMES: [&str; 4] = ["COMMAND", "CMD", "TTY", "START"];
+/// The last columns of `lsof`, where `NODE NAME` is not one name.
+const LSOF_NAMES: [&str; 3] = ["SIZE/OFF", "NODE", "NAME"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -116,17 +119,13 @@ fn is_wide_gap(left: Word, right: Word) -> bool {
 
 /// `CONTAINER ID` is one column and `%CPU %MEM` are two. Only the values below can tell.
 fn compare_words(header: &Line, left: Word, right: Word, rows: &[&Line], row_words: &[Vec<Word>]) -> Evidence {
-    let has_own_column = OWN_COLUMN_NAMES.contains(&header.slice(right.start, right.end));
+    let name = header.slice(right.start, right.end);
+    let has_own_column =
+        OWN_COLUMN_NAMES.contains(&name) || (LSOF_NAMES.contains(&name) && header.text().contains(LSOF_NAMES[0]));
     if is_wide_gap(left, right) || has_own_column {
         return Evidence::Separate;
     }
-    let is_symbol = |word: Word| header.slice(word.start, word.end).chars().all(|c| c.is_ascii_punctuation());
-    let is_known = KNOWN_NAMES.contains(&header.slice(left.start, right.end));
-    // `CPU %` and `MEM USAGE / LIMIT`: a symbol alone is not a name.
-    if is_known || is_symbol(left) || is_symbol(right) {
-        return Evidence::SameName;
-    }
-    if is_percentage_name(header, left, row_words) {
+    if is_known_name(header, left, right) || is_percentage_name(header, left, row_words) {
         return Evidence::SameName;
     }
     let mut joined = 0;
@@ -134,7 +133,7 @@ fn compare_words(header: &Line, left: Word, right: Word, rows: &[&Line], row_wor
     for (row, words) in rows.iter().zip(row_words) {
         // `w` writes the values of its last columns one position after the header.
         let has_value_on_the_right = words.iter().any(|word| word.start.abs_diff(right.start) <= 1);
-        if has_value_on_the_right || (!row.is_filled(left.end) && words.iter().any(|word| overlap(*word, right))) {
+        if has_value_on_the_right || (!row.is_filled(left.end) && words.iter().any(|word| word.overlaps(right))) {
             separate += 1;
         } else if row.is_filled(left.end) {
             joined += 1;
@@ -147,9 +146,34 @@ fn compare_words(header: &Line, left: Word, right: Word, rows: &[&Line], row_wor
     }
 }
 
+/// True for two words that are one name in any table.
+fn is_known_name(header: &Line, left: Word, right: Word) -> bool {
+    // `CPU %` and `MEM USAGE / LIMIT`: a symbol alone is not a name.
+    let is_symbol = |word: Word| header.slice(word.start, word.end).chars().all(|c| c.is_ascii_punctuation());
+    let is_joining = |word: Word| JOINING_WORDS.contains(&header.slice(word.start, word.end));
+    let is_known = KNOWN_NAMES.contains(&header.slice(left.start, right.end));
+    is_known || [left, right].into_iter().any(|word| is_symbol(word) || is_joining(word))
+}
+
+/// The names of a header where each word is a name, except in the names that are known.
+pub fn fixed_names(header: &Line) -> Vec<Word> {
+    let mut names: Vec<Word> = Vec::new();
+    let mut previous: Option<Word> = None;
+    for word in header.words() {
+        let is_same_name =
+            previous.is_some_and(|previous| !is_wide_gap(previous, word) && is_known_name(header, previous, word));
+        match names.last_mut() {
+            Some(last) if is_same_name => last.end = word.end,
+            _ => names.push(word),
+        }
+        previous = Some(word);
+    }
+    names
+}
+
 /// `%RAW USED` over `28.40`: the values are only under the second word, but the name starts in the first.
 fn is_percentage_name(header: &Line, left: Word, row_words: &[Vec<Word>]) -> bool {
-    let has_value = |words: &Vec<Word>| words.iter().any(|word| overlap(*word, left));
+    let has_value = |words: &Vec<Word>| words.iter().any(|word| word.overlaps(left));
     header.char_at(left.start) == Some('%') && !row_words.iter().any(has_value)
 }
 
@@ -172,7 +196,7 @@ fn alignment(name: &Word, row_words: &[Vec<Word>]) -> Align {
     let mut left = 0;
     let mut right = 0;
     for words in row_words {
-        filled += usize::from(words.iter().any(|word| overlap(*word, *name)));
+        filled += usize::from(words.iter().any(|word| word.overlaps(*name)));
         left += usize::from(words.iter().any(|word| word.start == name.start));
         right += usize::from(words.iter().any(|word| word.end == name.end));
     }
@@ -218,8 +242,4 @@ fn least_used_runs(from: usize, to: usize, rows: &[&Line]) -> Vec<Word> {
         }
     }
     runs
-}
-
-fn overlap(a: Word, b: Word) -> bool {
-    a.start < b.end && b.start < a.end
 }

@@ -311,6 +311,55 @@ fn the_names_can_be_in_the_second_line_of_the_header() {
 }
 
 #[test]
+fn a_single_row_with_a_long_number_has_all_its_columns() {
+    let ps = "\
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+ana        81445 12.1 41.5 45816200 13291456 ?   Sl   21:52  10:26 /opt/render --all
+";
+    assert_eq!(output(ps, &["rss", "tty", "command", "--csv", "--no-header"]), "13291456,?,/opt/render --all\n");
+    let pushed = "\
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+ana      2403955  100  8.6 58213672 21451488 pts/10 R 18:42   0:15 demangle -v
+";
+    let (values, _) = output_with_warning(pushed, &["tty", "stat", "start", "--csv", "--no-header"]);
+    assert_eq!(values, "pts/10,R,18:42\n");
+}
+
+#[test]
+fn a_table_that_lost_its_spaces_is_read_by_words() {
+    let df = "\
+Filesystem Size Used Avail Use% Mounted on
+/dev/root 29G 6.6G 22G 24% /
+tmpfs 1.0M 0 1.0M 0% /dev/shm
+";
+    let (values, warning) = output_with_warning(df, &["avail", "mounted on", "--csv", "--no-header"]);
+    assert_eq!(values, "22G,/\n1.0M,/dev/shm\n");
+    assert_eq!(warning, "bycol: check line 2, 3 of the input: it does not line up with the header\n");
+    let docker = "CONTAINER ID IMAGE STATUS\n5f2c1d0a9b8e postgres:17 Up 3 days\n";
+    let (_, warning) = output_with_warning(docker, &["image"]);
+    assert_eq!(warning, "bycol: check line 2 of the input: it does not line up with the header\n");
+}
+
+#[test]
+fn two_values_with_a_gap_between_them_are_not_one() {
+    let docker = "\
+CONTAINER ID   IMAGE        CREATED          STATUS                    PORTS      NAMES
+1a3f426fd759   logstash:7   16 minutes ago   Created                              logstash
+2943b4580697   elastic:7    17 minutes ago    Up 16 minutes (healthy)   9200/tcp   elastic
+bc8cc80984c0   viewer:2     17 minutes ago   Up 16 minutes             8005/tcp   viewer
+";
+    let (status, _) = output_with_warning(docker, &["status", "ports", "--csv", "--no-header"]);
+    assert_eq!(status, "Created,\nUp 16 minutes (healthy),9200/tcp\nUp 16 minutes,8005/tcp\n");
+    let df = "\
+Filesystem                     Size  Used Avail Use% Mounted on
+/dev/root            47G     45G  2.9G  95% /
+/dev/sda1            47G     45G  2.9G  95% /srv/my data
+";
+    let (_, warning) = output_with_warning(df, &["size"]);
+    assert!(warning.contains("check line 2, 3"), "{warning}");
+}
+
+#[test]
 fn a_command_can_count_bytes_instead_of_characters() {
     let lsof = "\
 COMMAND  PID                 USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME

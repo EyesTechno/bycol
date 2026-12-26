@@ -69,6 +69,8 @@ bycol: 2 rows are left out, because their SIZE cannot be compared, such as 'N/A'
 
 With a command that does not end, the rows appear each time that it stops for 0.3 seconds, once the columns are clear. If later rows show that an earlier one was read wrongly, it says which one.
 
+A table that was pasted without the spaces that aligned it is read by words, if every row has as many as the header. It always gives a warning, because an empty cell cannot be seen there.
+
 A wrong name is an error that lists the columns, with exit code 2.
 
 ## How well it works
@@ -78,9 +80,10 @@ Checked in December 2026 with outputs that were not used to write it:
 | Outputs | Result |
 | --- | --- |
 | 65 outputs of Linux and macOS commands from the tests of [jc](https://github.com/kellyjonbrazil/jc), against the values that jc expects | 99.8 % of 54,366 values equal at the first attempt, and 49 outputs without any difference. More than half of the values are from one long `lsof` |
-| 899 tables of `kubectl`, `docker` and `helm` pasted in 415 GitHub issues, against a cut at the header positions | 882 equal. In the other 17 I read the differences, and the simple cut was the wrong one. `awk '{print $N}'` gets 78 % of the 24,484 values |
+| 4,483 tables of `kubectl`, `docker` and `helm` pasted in 2,330 GitHub issues, against a cut at the header positions | 98.6 % of the tables equal at the first attempt. In most of the others, the simple cut was the wrong one. `awk '{print $N}'` gets 83 % of the 107,129 values |
+| 1,395 tables of `ps aux`, `df` and `lsof` pasted in GitHub issues, against the shape of their values | 1,360 equal at the first attempt. 123 of the 11,500 rows are wrong, and 41 of them without a warning |
 
-The differences with jc that are real mistakes are mostly in `lsof`, when a column is empty in a row that a long value has moved.
+The mistakes that are left are mostly in tables that someone edited by hand, or in `lsof` when a column is empty in a row that a long value has moved.
 
 ## What it does not do
 

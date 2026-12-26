@@ -1,9 +1,10 @@
 //! Turns the output of a command into tables.
 
 use crate::cells::{count_aligned_words, split_rows};
+use crate::even::{has_only_numeric_rows, is_collapsed, split_evenly, EvenTable};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
-use crate::ruled::{is_rule, split_bordered, split_numbers, split_tabbed, underlined_columns};
+use crate::ruled::{is_rule, split_bordered, split_tabbed, underlined_columns};
 use crate::text::{read_lines, Line, Measure, Word};
 
 /// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
@@ -44,12 +45,13 @@ pub struct Tables<'a> {
 impl<'a> Table<'a> {
     /// A table whose rows say themselves where their cells are.
     pub fn new(names: Vec<String>, rows: Vec<Row<'a>>, has_clear_columns: bool) -> Table<'a> {
+        let aligned_words = rows.iter().take(MEASURED_LINES).map(|row| row.cells.len()).sum();
         Table {
             names,
             rows,
             doubtful_lines: Vec::new(),
             has_clear_columns,
-            aligned_words: 0,
+            aligned_words,
             continuing_lines: Vec::new(),
         }
     }
@@ -239,7 +241,7 @@ fn find_header_of_numbers(lines: &[Line]) -> Option<usize> {
     let last = (MAX_TITLE_LINES + 1).min(lines.len());
     let has_numbers_below = |index: &usize| {
         let sample: Vec<&Line> = lines[*index..].iter().take(SAMPLE_NUMBER_ROWS).collect();
-        split_numbers(&sample).is_some()
+        has_only_numeric_rows(&sample)
     };
     let header = (1..last).find(has_numbers_below)?;
     let has_names = !lines[header].text().trim_start().starts_with(|c: char| c.is_ascii_digit());
@@ -273,9 +275,13 @@ fn share_over_values(lines: &[Line], index: usize) -> f64 {
 
 /// Reads a table that starts in the first line.
 fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
-    let split = split_bordered(&lines).or_else(|| split_tabbed(&lines)).or_else(|| split_numbers(&lines));
+    let split = split_bordered(&lines).or_else(|| split_tabbed(&lines));
     if let Some((names, rows)) = split {
         return Table::new(names, rows, true);
+    }
+    if let Some(EvenTable { names, rows, is_certain }) = split_evenly(&lines) {
+        let doubtful_lines = if is_certain { Vec::new() } else { rows.iter().map(|row| row.line).collect() };
+        return Table { doubtful_lines, ..Table::new(names, rows, true) };
     }
     let header = lines[0];
     let underlined = lines.get(1).and_then(|line| underlined_columns(header, line));
@@ -292,7 +298,10 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
         None => find_layout(header, &rows),
     };
     let aligned_words = count_aligned_words(&columns, &rows);
-    let cells = split_rows(&columns, &rows);
+    let mut cells = split_rows(&columns, &rows);
+    if is_collapsed(&lines) {
+        cells.doubtful_lines = rows.iter().map(|line| line.number).collect();
+    }
     Table {
         names: columns.into_iter().map(|column| column.name).collect(),
         rows: cells.rows,

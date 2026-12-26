@@ -36,6 +36,12 @@ pub struct Word {
     pub end: usize,
 }
 
+impl Word {
+    pub fn overlaps(self, other: Word) -> bool {
+        self.start < other.end && other.start < self.end
+    }
+}
+
 /// One line of input, as the terminal shows it: with tabs as spaces. Columns are found by position.
 #[derive(Debug)]
 pub struct Line<'a> {

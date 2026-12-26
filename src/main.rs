@@ -2,6 +2,7 @@ use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
 mod cells;
+mod even;
 mod filter;
 mod headless;
 mod input;
