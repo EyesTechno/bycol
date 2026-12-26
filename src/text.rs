@@ -6,6 +6,8 @@ use crate::number::NO_BREAK_SPACES;
 
 const TAB_WIDTH: usize = 8;
 const ESCAPE: char = '\u{1b}';
+/// Ceph and Podman write these after a space: `9.1 GiB`. A lone `B` is not here: it can be a value.
+const SPACED_UNITS: [&str; 12] = ["kB", "KB", "MB", "GB", "TB", "PB", "KiB", "kiB", "MiB", "GiB", "TiB", "PiB"];
 /// Fills the second position of a wide character.
 const WIDE_FILLER: char = '\0';
 /// Characters that take two positions in a terminal: CJK, Hangul, full width forms and emoji.
@@ -86,14 +88,28 @@ impl<'a> Line<'a> {
     }
 
     pub fn is_filled(&self, position: usize) -> bool {
-        self.char_at(position).is_some_and(|c| !c.is_whitespace() || self.is_inside_number(position))
+        self.char_at(position).is_some_and(|c| !c.is_whitespace() || self.is_inside_quantity(position))
     }
 
-    /// True for the no-break space of `1 024`.
-    fn is_inside_number(&self, position: usize) -> bool {
+    /// True for the no-break space of `1 024` and the space of `9.1 GiB`.
+    fn is_inside_quantity(&self, position: usize) -> bool {
         let is_digit = |position: usize| self.char_at(position).is_some_and(|c| c.is_ascii_digit());
-        let is_no_break_space = self.char_at(position).is_some_and(|c| NO_BREAK_SPACES.contains(&c));
-        is_no_break_space && position > 0 && is_digit(position - 1) && is_digit(position + 1)
+        if position == 0 || !is_digit(position - 1) {
+            return false;
+        }
+        match self.char_at(position) {
+            Some(' ') => self.has_unit_at(position + 1),
+            Some(space) => NO_BREAK_SPACES.contains(&space) && is_digit(position + 1),
+            None => false,
+        }
+    }
+
+    fn has_unit_at(&self, start: usize) -> bool {
+        let is_end = |position: usize| self.char_at(position).map_or(true, char::is_whitespace);
+        SPACED_UNITS.iter().any(|unit| {
+            let mut letters = unit.chars().enumerate();
+            letters.all(|(index, letter)| self.char_at(start + index) == Some(letter)) && is_end(start + unit.len())
+        })
     }
 
     pub fn words(&self) -> Vec<Word> {
@@ -157,6 +173,11 @@ pub fn has_wide_characters(input: &str) -> bool {
     input.chars().any(is_wide)
 }
 
+/// The positions that a text takes in a terminal.
+pub fn width(text: &str) -> usize {
+    text.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum()
+}
+
 fn is_wide(c: char) -> bool {
     WIDE_RANGES.iter().any(|(first, last)| (*first..=*last).contains(&c))
 }
@@ -217,6 +238,13 @@ mod tests {
     fn a_no_break_space_only_joins_digits() {
         let line = &read_lines("1\u{202f}024\u{a0}kB", Measure::Characters)[0];
         assert_eq!(line.words(), [Word { start: 0, end: 5 }, Word { start: 6, end: 8 }]);
+    }
+
+    #[test]
+    fn a_size_with_a_space_is_one_word() {
+        let line = &read_lines("hdd 9.1 GiB 3 GBs", Measure::Characters)[0];
+        let words: Vec<&str> = line.words().iter().map(|word| line.slice(word.start, word.end)).collect();
+        assert_eq!(words, ["hdd", "9.1 GiB", "3", "GBs"]);
     }
 
     #[test]

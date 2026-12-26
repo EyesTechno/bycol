@@ -118,6 +118,9 @@ fn compare_words(header: &Line, left: Word, right: Word, rows: &[&Line], row_wor
     if is_known || is_symbol(left) || is_symbol(right) {
         return Evidence::SameName;
     }
+    if is_percentage_name(header, left, row_words) {
+        return Evidence::SameName;
+    }
     let mut joined = 0;
     let mut separate = 0;
     for (row, words) in rows.iter().zip(row_words) {
@@ -134,6 +137,12 @@ fn compare_words(header: &Line, left: Word, right: Word, rows: &[&Line], row_wor
         _ if joined > separate => Evidence::SameName,
         _ => Evidence::Separate,
     }
+}
+
+/// `%RAW USED` over `28.40`: the values are only under the second word, but the name starts in the first.
+fn is_percentage_name(header: &Line, left: Word, row_words: &[Vec<Word>]) -> bool {
+    let has_value = |words: &Vec<Word>| words.iter().any(|word| overlap(*word, left));
+    header.char_at(left.start) == Some('%') && !row_words.iter().any(has_value)
 }
 
 /// `free` and others leave the first column without a name.

@@ -3,7 +3,7 @@
 use crate::cells::{count_aligned_words, split_rows};
 use crate::layout::find_columns;
 use crate::names::has_all_names;
-use crate::ruled::{is_rule, split_bordered, split_tabbed, underlined_columns};
+use crate::ruled::{is_rule, split_bordered, split_numbers, split_tabbed, underlined_columns};
 use crate::text::{has_wide_characters, read_lines, Line, Measure, Word};
 
 /// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
@@ -186,7 +186,8 @@ fn share_over_values(lines: &[Line], index: usize) -> f64 {
 
 /// Reads a table that starts in the first line.
 fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
-    if let Some((names, rows)) = split_bordered(&lines).or_else(|| split_tabbed(&lines)) {
+    let split = split_bordered(&lines).or_else(|| split_tabbed(&lines)).or_else(|| split_numbers(&lines));
+    if let Some((names, rows)) = split {
         return Table { names, rows, doubtful_lines: Vec::new(), aligned_words: 0 };
     }
     let header = lines[0];
