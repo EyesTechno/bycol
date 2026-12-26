@@ -3,20 +3,22 @@
 
 use crate::layout::{Align, Column};
 use crate::number::is_in_number;
+use crate::table::Row;
 use crate::text::Line;
 
 /// A line this short, such as `--`, can be a value.
 const MIN_RULE_LENGTH: usize = 10;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
 
-type NamesAndRows<'a> = (Vec<String>, Vec<Vec<&'a str>>);
+type NamesAndRows<'a> = (Vec<String>, Vec<Row<'a>>);
 
 /// A table with one tab between columns. Tabs used to align the columns leave empty names, and
 /// those tables are read by position.
 pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
     let names = lines[0].tabbed_cells()?;
-    let rows: Vec<Vec<&str>> = lines[1..].iter().map(|line| line.tabbed_cells()).collect::<Option<_>>()?;
-    let is_regular = names.iter().all(|name| !name.is_empty()) && rows.iter().all(|row| row.len() == names.len());
+    let to_row = |line: &&'a Line| Some(Row { line: line.number, cells: line.tabbed_cells()? });
+    let rows: Vec<Row> = lines[1..].iter().map(to_row).collect::<Option<_>>()?;
+    let is_regular = names.iter().all(|name| !name.is_empty()) && rows.iter().all(|row| row.cells.len() == names.len());
     is_regular.then(|| (to_strings(&names), rows))
 }
 
@@ -24,10 +26,12 @@ pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
 /// no spaces, so there is one column for each word, also where they do not line up.
 pub fn split_numbers<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
     let names = split_words(lines[0]);
-    let rows: Vec<Vec<&str>> =
-        lines[1..].iter().filter(|line| line.text() != lines[0].text()).map(|line| split_words(line)).collect();
+    let is_row = |line: &&&Line| line.text() != lines[0].text();
+    let to_row = |line: &&'a Line| Row { line: line.number, cells: split_words(line) };
+    let rows: Vec<Row> = lines[1..].iter().filter(is_row).map(to_row).collect();
     let is_number = |word: &&str| word.starts_with(|c: char| c.is_ascii_digit()) && word.chars().all(is_in_number);
-    let is_regular = !rows.is_empty() && rows.iter().all(|row| row.len() == names.len() && row.iter().all(is_number));
+    let has_all_numbers = |row: &Row| row.cells.len() == names.len() && row.cells.iter().all(is_number);
+    let is_regular = !rows.is_empty() && rows.iter().all(has_all_numbers);
     is_regular.then(|| (to_strings(&names), rows))
 }
 
@@ -41,10 +45,11 @@ pub fn split_bordered<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
     if !has_rule {
         return None;
     }
-    let mut rows = lines.iter().filter(|line| !is_border_rule(line)).filter_map(|line| split_at_borders(line));
-    let names = rows.next()?;
+    let to_row = |line: &&'a Line| Some(Row { line: line.number, cells: split_at_borders(line)? });
+    let mut rows = lines.iter().filter(|line| !is_border_rule(line)).filter_map(to_row);
+    let names = rows.next()?.cells;
     // A line with other borders is a note under the table, such as `(3 rows)`.
-    let rows = rows.filter(|row| row.len() == names.len() && *row != names).collect();
+    let rows = rows.filter(|row| row.cells.len() == names.len() && row.cells != names).collect();
     Some((to_strings(&names), rows))
 }
 

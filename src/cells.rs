@@ -1,6 +1,7 @@
 //! Cuts each row into the cells of the columns.
 
 use crate::layout::{Align, Column};
+use crate::table::Row;
 use crate::text::{Line, Word};
 
 /// Leaving empty a column that every other row fills.
@@ -18,7 +19,7 @@ const SAMPLE_ROWS: usize = 1000;
 const DOUBTFUL_COST: f64 = 2.0;
 
 pub struct Cells<'a> {
-    pub rows: Vec<Vec<&'a str>>,
+    pub rows: Vec<Row<'a>>,
     /// Numbers of the lines that could be read in more than one way.
     pub doubtful_lines: Vec<usize>,
 }
@@ -35,11 +36,11 @@ pub fn split_rows<'a>(columns: &[Column], rows: &[&'a Line]) -> Cells<'a> {
     let mut cells = Cells { rows: Vec::with_capacity(rows.len()), doubtful_lines: Vec::new() };
     for row in rows {
         if let Some(values) = cut_row(columns, row) {
-            cells.rows.push(values);
+            cells.rows.push(Row { line: row.number, cells: values });
             continue;
         }
         let (values, cost) = fit_words(columns, &usage, row);
-        cells.rows.push(values);
+        cells.rows.push(Row { line: row.number, cells: values });
         if cost >= DOUBTFUL_COST {
             cells.doubtful_lines.push(row.number);
         }
