@@ -4,7 +4,7 @@ use crate::cells::{count_aligned_words, split_rows};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
 use crate::ruled::{is_rule, split_bordered, split_numbers, split_tabbed, underlined_columns};
-use crate::text::{has_wide_characters, read_lines, Line, Measure, Word};
+use crate::text::{read_lines, Line, Measure, Word};
 
 /// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
 const MAX_TITLE_LINES: usize = 3;
@@ -12,6 +12,10 @@ const MAX_TITLE_LINES: usize = 3;
 const MIN_TITLE_WORDS: usize = 3;
 /// The share of the words of a header that must be over values to prefer it to the first line.
 const MIN_SHARE_OVER_VALUES: f64 = 0.75;
+/// `iostat` on macOS prints its header again after 20 rows.
+const SAMPLE_NUMBER_ROWS: usize = 10;
+/// Lines that are enough to choose how to count positions.
+const MEASURED_LINES: usize = 2000;
 /// Rows that are enough to tell a title from a header.
 const SAMPLE_ROWS: usize = 50;
 
@@ -25,14 +29,30 @@ pub struct Table<'a> {
     pub rows: Vec<Row<'a>>,
     pub doubtful_lines: Vec<usize>,
     has_clear_columns: bool,
+    /// Lines with more about the row before them.
+    continuing_lines: Vec<usize>,
     /// Tells which way of counting positions the table was written with.
     aligned_words: usize,
 }
 
 pub struct Tables<'a> {
     pub tables: Vec<Table<'a>>,
-    /// Lines with text that are in none of the tables, because they come after a blank line.
+    /// Lines with text that are not rows of the tables.
     pub unread_lines: Vec<usize>,
+}
+
+impl<'a> Table<'a> {
+    /// A table whose rows say themselves where their cells are.
+    pub fn new(names: Vec<String>, rows: Vec<Row<'a>>, has_clear_columns: bool) -> Table<'a> {
+        Table {
+            names,
+            rows,
+            doubtful_lines: Vec::new(),
+            has_clear_columns,
+            aligned_words: 0,
+            continuing_lines: Vec::new(),
+        }
+    }
 }
 
 impl Tables<'_> {
@@ -49,15 +69,23 @@ impl Tables<'_> {
 
 /// The way of counting positions that puts more values under their headers.
 pub fn find_measure(input: &str, wanted: &[&str]) -> Measure {
-    if !has_wide_characters(input) {
+    if input.is_ascii() {
         return Measure::Characters;
     }
-    let aligned_words = |measure| read_tables(&read_lines(input, measure), wanted).aligned_words();
-    if aligned_words(Measure::Positions) > aligned_words(Measure::Characters) {
-        Measure::Positions
-    } else {
-        Measure::Characters
+    let sample_end = input.match_indices('\n').nth(MEASURED_LINES).map_or(input.len(), |(position, _)| position);
+    let sample = &input[..sample_end];
+    let aligned_words = |measure| read_tables(&read_lines(sample, measure), wanted).aligned_words();
+    let mut best = (Measure::Characters, aligned_words(Measure::Characters));
+    // Few commands count bytes, and a single row can line up by chance.
+    let has_several_lines = sample.lines().filter(|line| !line.is_ascii()).nth(1).is_some();
+    let others = if has_several_lines { &[Measure::Positions, Measure::Bytes][..] } else { &[Measure::Positions] };
+    for &measure in others {
+        let words = aligned_words(measure);
+        if words > best.1 {
+            best = (measure, words);
+        }
     }
+    best.0
 }
 
 /// Reads the tables that have all the wanted names. The names also tell which line is the header.
@@ -65,12 +93,12 @@ pub fn find_measure(input: &str, wanted: &[&str]) -> Measure {
 pub fn read_tables<'a>(lines: &'a [Line], wanted: &[&str]) -> Tables<'a> {
     let sections: Vec<&[Line]> =
         lines.split(|line| line.is_blank()).filter(|section| !section.is_empty()).flat_map(split_at_titles).collect();
-    let found = read_sections_with(wanted, &sections);
+    let mut found = read_sections_with(wanted, &sections);
     if found.tables.is_empty() {
-        read_first_section(&sections)
-    } else {
-        found
+        found = read_first_section(&sections);
     }
+    found.unread_lines.extend(found.tables.iter().flat_map(|table| &table.continuing_lines));
+    found
 }
 
 /// `netstat` prints a title and another table after the first one, without a blank line. As a row
@@ -188,6 +216,9 @@ fn find_header(lines: &[Line]) -> usize {
     if is_title && lines.len() > 1 {
         return 1;
     }
+    if let Some(header) = find_header_of_numbers(lines) {
+        return header;
+    }
     let mut header = 0;
     let mut best_share = share_over_values(lines, 0);
     for index in 1..lines.len().min(MAX_TITLE_LINES + 1) {
@@ -200,6 +231,19 @@ fn find_header(lines: &[Line]) -> usize {
         }
     }
     header
+}
+
+/// `iostat` on macOS has a header of two lines, `disk0  cpu  load average` and `KB/t  tps  MB/s  us`:
+/// the names are in the one with as many words as numbers in each row.
+fn find_header_of_numbers(lines: &[Line]) -> Option<usize> {
+    let last = (MAX_TITLE_LINES + 1).min(lines.len());
+    let has_numbers_below = |index: &usize| {
+        let sample: Vec<&Line> = lines[*index..].iter().take(SAMPLE_NUMBER_ROWS).collect();
+        split_numbers(&sample).is_some()
+    };
+    let header = (1..last).find(has_numbers_below)?;
+    let has_names = !lines[header].text().trim_start().starts_with(|c: char| c.is_ascii_digit());
+    (has_names && !has_numbers_below(&0)).then_some(header)
 }
 
 /// `procs -----memory---- ---swap--`: the header of `vmstat` is in the next line.
@@ -231,7 +275,7 @@ fn share_over_values(lines: &[Line], index: usize) -> f64 {
 fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
     let split = split_bordered(&lines).or_else(|| split_tabbed(&lines)).or_else(|| split_numbers(&lines));
     if let Some((names, rows)) = split {
-        return Table { names, rows, doubtful_lines: Vec::new(), has_clear_columns: true, aligned_words: 0 };
+        return Table::new(names, rows, true);
     }
     let header = lines[0];
     let underlined = lines.get(1).and_then(|line| underlined_columns(header, line));
@@ -239,7 +283,10 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
     // Some commands print the header again from time to time.
     let is_header = |line: &Line| lines[..first_row].iter().any(|top| top.text() == line.text());
     let is_row = |line: &&Line| !is_header(line) && !is_rule(line);
-    let rows: Vec<&Line> = lines[first_row..].iter().copied().filter(is_row).collect();
+    // `ss -i` writes the details of each socket under it.
+    let is_continuing = |line: &&Line| line.starts_with_tab() && !header.has_tabs();
+    let (continuing, rows): (Vec<&Line>, Vec<&Line>) =
+        lines[first_row..].iter().copied().filter(is_row).partition(is_continuing);
     let Layout { columns, is_clear } = match underlined {
         Some(columns) => Layout { columns, is_clear: true },
         None => find_layout(header, &rows),
@@ -251,6 +298,7 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
         rows: cells.rows,
         doubtful_lines: cells.doubtful_lines,
         has_clear_columns: is_clear,
+        continuing_lines: continuing.iter().map(|line| line.number).collect(),
         aligned_words,
     }
 }

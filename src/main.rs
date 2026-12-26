@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 mod cells;
 mod filter;
+mod headless;
 mod input;
 mod layout;
 mod names;

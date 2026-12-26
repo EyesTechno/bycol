@@ -51,9 +51,9 @@ tmpfs            1,0G      0  1,0G   0% /dev/shm
 
 /// `df -B "'1"` in French: a no-break space between the groups of digits.
 const DF_FRENCH: &str = "\
-Sys. de fichiers    blocs de 1B       Utilisé    Disponible Uti% Monté sur
+Sys. de fichiers    blocs de 1B       Utilisé     Disponible Uti% Monté sur
 /dev/vda1        53\u{202f}687\u{202f}091\u{202f}200 5\u{202f}368\u{202f}709\u{202f}120 48\u{202f}318\u{202f}382\u{202f}080  10% /
-tmpfs                67\u{202f}108\u{202f}864             0    67\u{202f}108\u{202f}864   0% /dev
+tmpfs                67\u{202f}108\u{202f}864             0     67\u{202f}108\u{202f}864   0% /dev
 ";
 
 const FREE: &str = r"               total        used        free      shared  buff/cache   available
@@ -268,6 +268,80 @@ fn a_number_longer_than_the_ones_before_is_not_cut() {
     }
     processes.push_str("root 123456 job\n");
     assert_eq!(output(&processes, &["size", "-w", "name=job"]), "123456\n");
+}
+
+#[test]
+fn a_name_alone_in_its_line_belongs_to_the_next_one() {
+    let df = "\
+Filesystem           1K-blocks      Used Available Use% Mounted on
+/dev/mapper/VolGroup00-LogVol00
+                      10321208   4040204   5756716  42% /
+tmpfs                   515444         0    515444   0% /dev/shm
+";
+    assert_eq!(
+        output(df, &["filesystem", "used", "mounted", "--csv", "--no-header"]),
+        "/dev/mapper/VolGroup00-LogVol00,4040204,/\ntmpfs,0,/dev/shm\n"
+    );
+}
+
+#[test]
+fn details_under_a_row_are_not_rows() {
+    let ss = "\
+State  Recv-Q  Send-Q  Local Address:Port   Peer Address:Port
+ESTAB  0       36      10.0.0.5:22          10.0.0.9:51234
+\t cubic wscale:7,7 rto:204 rtt:3.1/1.2
+ESTAB  0       0       10.0.0.5:443         10.0.0.7:40112
+\t cubic wscale:7,7 rto:208 rtt:7.4/2.9
+";
+    let (ports, warning) = output_with_warning(ss, &["local address"]);
+    assert_eq!(ports, "10.0.0.5:22\n10.0.0.5:443\n");
+    assert_eq!(warning, "bycol: 2 lines that are not rows of the table were not read\n");
+}
+
+#[test]
+fn the_names_can_be_in_the_second_line_of_the_header() {
+    let iostat = "\
+              disk0       cpu    load average
+    KB/t  tps  MB/s  us sy id   1m   5m   15m
+   20.10  100  1.96   5  3 92  1.71 1.92 2.02
+    4.00   12  0.05   2  2 96  1.70 1.91 2.01
+";
+    assert_eq!(output(iostat, &["mb/s", "15m", "--csv"]), "MB/s,15m\n1.96,2.02\n0.05,2.01\n");
+    assert_eq!(output(iostat, &["3", "9", "--csv"]), "MB/s,15m\n1.96,2.02\n0.05,2.01\n");
+}
+
+#[test]
+fn a_command_can_count_bytes_instead_of_characters() {
+    let lsof = "\
+COMMAND  PID                 USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME
+python3 3073             jane doe    3u  IPv4 2797981      0t0  TCP *:5301 (LISTEN)
+python3 3074      алексей2    3u  IPv4 2794994      0t0  TCP *:5302 (LISTEN)
+python3 3076         山田太郎    3u  IPv4 2799651      0t0  TCP *:5304 (LISTEN)
+";
+    assert_eq!(output(lsof, &["user", "fd", "--csv", "--no-header"]), "jane doe,3u\nалексей2,3u\n山田太郎,3u\n");
+}
+
+const LS: &str = "\
+total 24
+-rw-r--r--  1 ana  staff     120 Dec 26 22:31 notes.txt
+-rw-r--r--  1 ana  staff    4096 Dec  2 09:10 my very long name.pdf
+drwxr-xr-x  3 ana  staff      96 Nov 30  2025 a folder
+-rw-r--r--  1 root staff 1048576 Dec 26 22:31 disk.img
+-rw-r--r--  1 ana  staff       0 Dec 26 22:31 empty
+";
+
+#[test]
+fn a_table_without_a_header_has_numbers() {
+    assert_eq!(output(LS, &["--headless", "9", "-w", "5>1000"]), "my very long name.pdf\ndisk.img\n");
+    assert_eq!(output(LS, &["--headless", "3", "5", "--tsv"]).lines().next(), Some("ana\t120"));
+    assert!(failure(LS, &["--headless", "size"]).contains("The columns are: 1, 2, 3"));
+}
+
+#[test]
+fn few_rows_without_a_header_are_reported() {
+    let (names, warning) = output_with_warning("1 my file\n2 an exam\n", &["--headless", "2"]);
+    assert_eq!(names, "my\nan\n");
+    assert_eq!(warning, "bycol: with fewer than 5 rows the columns can be wrong. See them with --list\n");
 }
 
 #[test]

@@ -21,6 +21,7 @@ Usage: COMMAND | bycol [COLUMN...] [OPTIONS]
                          status~up       status!~up         a part of the value
                          size>1G  use%>=80  age<2h          numbers, sizes and times
   -l, --list           the names of the columns, with the first value of each
+      --headless       the input has no header, as in ls -l: the columns are 1, 2, 3...
       --header         print the names also when there is only one column
       --no-header      do not print the names
       --tsv, --csv, --json
@@ -45,17 +46,26 @@ pub struct Options {
     /// `None` if the number of columns decides.
     pub header: Option<bool>,
     pub list: bool,
+    /// The input has no names, and the columns are numbers.
+    pub headless: bool,
 }
 
 pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> {
-    let mut options =
-        Options { columns: Vec::new(), conditions: Vec::new(), format: Format::Aligned, header: None, list: false };
+    let mut options = Options {
+        columns: Vec::new(),
+        conditions: Vec::new(),
+        format: Format::Aligned,
+        header: None,
+        list: false,
+        headless: false,
+    };
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "-h" | "--help" => return Ok(Action::Help),
             "-V" | "--version" => return Ok(Action::Version),
             "-l" | "--list" => options.list = true,
+            "--headless" => options.headless = true,
             "--header" => options.header = Some(true),
             "--no-header" => options.header = Some(false),
             "--tsv" => options.format = Format::Tsv,
