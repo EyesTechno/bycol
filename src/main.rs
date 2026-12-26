@@ -44,7 +44,10 @@ fn run() -> Result<(), String> {
     io::stdin().read_to_end(&mut input).map_err(|error| error.to_string())?;
     let input = String::from_utf8_lossy(&input);
 
-    let tables = table::read_tables(&input, &wanted_names(&options));
+    let input = text::remove_escapes(&input);
+    let wanted = wanted_names(&options);
+    let lines = text::read_lines(&input, table::find_measure(&input, &wanted));
+    let tables = table::read_tables(&lines, &wanted);
     warn(&tables);
     if options.list {
         return tables.tables.iter().try_for_each(|table| print(&list_columns(table)));
@@ -66,10 +69,11 @@ fn wanted_names(options: &Options) -> Vec<&str> {
 
 fn list_columns(table: &Table) -> String {
     let headings = ["#", "COLUMN", "FIRST VALUE"].map(String::from);
-    let rows: Vec<Vec<String>> = (0..table.names.len())
+    let numbers: Vec<String> = (1..=table.names.len()).map(|number| number.to_string()).collect();
+    let rows: Vec<Vec<&str>> = (0..table.names.len())
         .map(|index| {
-            let first_value = table.rows.iter().map(|row| &row[index]).find(|value| !value.is_empty());
-            vec![(index + 1).to_string(), table.names[index].clone(), first_value.cloned().unwrap_or_default()]
+            let first_value = table.rows.iter().map(|row| row[index]).find(|value| !value.is_empty());
+            vec![numbers[index].as_str(), table.names[index].as_str(), first_value.unwrap_or_default()]
         })
         .collect();
     output::write(Format::Aligned, &headings, &rows, true)

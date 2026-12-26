@@ -10,9 +10,9 @@ use crate::table::Table;
 /// Commands write them where there is no value, so their rows are left out without a warning.
 const NO_VALUE: [&str; 2] = ["", "-"];
 
-pub struct Picked {
+pub struct Picked<'a> {
     pub names: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    pub rows: Vec<Vec<&'a str>>,
     /// One for each column with values that a condition could not compare.
     pub uncompared: Vec<Uncompared>,
 }
@@ -34,12 +34,12 @@ impl fmt::Display for Uncompared {
 }
 
 /// The chosen columns of the rows that meet the conditions, of all the tables together.
-pub fn pick(tables: &[Table], options: &Options) -> Result<Picked, String> {
+pub fn pick<'a>(tables: &[Table<'a>], options: &Options) -> Result<Picked<'a>, String> {
     let mut picked = Picked { names: Vec::new(), rows: Vec::new(), uncompared: Vec::new() };
     for table in tables {
         let chosen = choose_columns(table, &options.columns)?;
         for row in matching_rows(table, &options.conditions, &mut picked.uncompared)? {
-            picked.rows.push(chosen.iter().map(|index| row[*index].clone()).collect());
+            picked.rows.push(chosen.iter().map(|index| row[*index]).collect());
         }
         if picked.names.is_empty() {
             picked.names = chosen.iter().map(|index| table.names[*index].clone()).collect();
@@ -55,16 +55,16 @@ fn choose_columns(table: &Table, wanted: &[String]) -> Result<Vec<usize>, String
     wanted.iter().map(|name| find_column(&table.names, name)).collect()
 }
 
-fn matching_rows<'a>(
-    table: &'a Table,
+fn matching_rows<'a, 'b>(
+    table: &'a Table<'b>,
     conditions: &[Condition],
     uncompared: &mut Vec<Uncompared>,
-) -> Result<Vec<&'a Vec<String>>, String> {
-    let mut rows: Vec<&Vec<String>> = table.rows.iter().collect();
+) -> Result<Vec<&'a Vec<&'b str>>, String> {
+    let mut rows: Vec<&Vec<&str>> = table.rows.iter().collect();
     for condition in conditions {
         let index = find_column(&table.names, &condition.column)?;
-        let cells: Vec<&str> = rows.iter().map(|row| row[index].as_str()).collect();
-        let answers = condition.check(&cells, table.rows.iter().flatten().map(String::as_str));
+        let cells: Vec<&str> = rows.iter().map(|row| row[index]).collect();
+        let answers = condition.check(&cells, table.rows.iter().flatten().copied());
         if !rows.is_empty() && answers.iter().all(Option::is_none) {
             return Err(format!("no value of {} can be compared, such as '{}'", table.names[index], cells[0]));
         }

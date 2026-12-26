@@ -1,6 +1,9 @@
 //! Writes the chosen columns.
 
-const GUTTER: &str = "  ";
+use std::borrow::Cow;
+
+/// Spaces between two columns.
+const GUTTER: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -10,59 +13,91 @@ pub enum Format {
     Json,
 }
 
-pub fn write(format: Format, names: &[String], rows: &[Vec<String>], with_header: bool) -> String {
+pub fn write(format: Format, names: &[String], rows: &[Vec<&str>], with_header: bool) -> String {
     if format == Format::Json {
         return write_json(names, rows);
     }
-    let header = with_header.then_some(names);
-    let lines: Vec<&[String]> = header.into_iter().chain(rows.iter().map(Vec::as_slice)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let header = with_header.then_some(names.as_slice());
+    let lines: Vec<&[&str]> = header.into_iter().chain(rows.iter().map(Vec::as_slice)).collect();
     match format {
-        Format::Tsv => join_lines(&lines, |cells| cells.join("\t")),
-        Format::Csv => {
-            join_lines(&lines, |cells| cells.iter().map(|cell| quote_csv(cell)).collect::<Vec<_>>().join(","))
-        }
+        Format::Tsv => join_lines(&lines, "\t", |cell, _| Cow::Borrowed(cell)),
+        Format::Csv => join_lines(&lines, ",", |cell, _| quote_csv(cell)),
         _ => write_aligned(&lines),
     }
 }
 
-fn join_lines(lines: &[&[String]], write_line: impl Fn(&[String]) -> String) -> String {
-    lines.iter().map(|cells| write_line(cells) + "\n").collect()
-}
-
-fn write_aligned(lines: &[&[String]]) -> String {
-    let columns = lines.first().map_or(0, |cells| cells.len());
-    let widths: Vec<usize> =
-        (0..columns).map(|index| lines.iter().map(|cells| cells[index].chars().count()).max().unwrap_or(0)).collect();
-    join_lines(lines, |cells| {
-        let padded: Vec<String> = cells.iter().zip(&widths).map(|(cell, width)| format!("{cell:<width$}")).collect();
-        padded.join(GUTTER).trim_end().to_string()
-    })
-}
-
-fn quote_csv(cell: &str) -> String {
-    if !cell.contains([',', '"', '\r']) {
-        return cell.to_string();
+/// Writes one line for each row. `write_cell` gets a cell and the position of its column.
+fn join_lines<'a>(
+    lines: &[&[&'a str]],
+    separator: &str,
+    write_cell: impl Fn(&'a str, usize) -> Cow<'a, str>,
+) -> String {
+    let mut output = String::new();
+    for cells in lines {
+        for (index, cell) in cells.iter().enumerate() {
+            if index > 0 {
+                output.push_str(separator);
+            }
+            output.push_str(&write_cell(cell, index));
+        }
+        output.push('\n');
     }
-    format!("\"{}\"", cell.replace('"', "\"\""))
+    output
 }
 
-fn write_json(names: &[String], rows: &[Vec<String>]) -> String {
-    let names = unique_names(names);
-    let objects: Vec<String> = rows
-        .iter()
-        .map(|cells| {
-            let fields: Vec<String> = names
-                .iter()
-                .zip(cells)
-                .map(|(name, cell)| format!("{}: {}", quote_json(name), quote_json(cell)))
-                .collect();
-            format!("  {{{}}}", fields.join(", "))
-        })
-        .collect();
-    if objects.is_empty() {
+fn write_aligned(lines: &[&[&str]]) -> String {
+    let columns = lines.first().map_or(0, |cells| cells.len());
+    let mut widths = vec![0; columns];
+    for cells in lines {
+        for (width, cell) in widths.iter_mut().zip(*cells) {
+            *width = cell.chars().count().max(*width);
+        }
+    }
+    let mut output = String::new();
+    for cells in lines {
+        let mut missing_spaces = 0;
+        for (cell, width) in cells.iter().zip(&widths) {
+            // Spaces are only written before a value, so that no line ends with them.
+            if !cell.is_empty() {
+                output.extend(std::iter::repeat(' ').take(missing_spaces));
+                output.push_str(cell);
+                missing_spaces = 0;
+            }
+            missing_spaces += width + GUTTER - cell.chars().count();
+        }
+        output.push('\n');
+    }
+    output
+}
+
+fn quote_csv(cell: &str) -> Cow<'_, str> {
+    if !cell.contains([',', '"', '\r']) {
+        return Cow::Borrowed(cell);
+    }
+    Cow::Owned(format!("\"{}\"", cell.replace('"', "\"\"")))
+}
+
+fn write_json(names: &[String], rows: &[Vec<&str>]) -> String {
+    if rows.is_empty() {
         return "[]\n".to_string();
     }
-    format!("[\n{}\n]\n", objects.join(",\n"))
+    let names: Vec<String> = unique_names(names).iter().map(|name| quote_json(name)).collect();
+    let mut output = String::from("[\n");
+    for (row_index, cells) in rows.iter().enumerate() {
+        output.push_str(if row_index == 0 { "  {" } else { ",\n  {" });
+        for (index, (name, cell)) in names.iter().zip(cells).enumerate() {
+            if index > 0 {
+                output.push_str(", ");
+            }
+            output.push_str(name);
+            output.push_str(": ");
+            output.push_str(&quote_json(cell));
+        }
+        output.push('}');
+    }
+    output.push_str("\n]\n");
+    output
 }
 
 /// A JSON object cannot have the same name twice: the second `Login` becomes `Login (2)`.
@@ -93,25 +128,25 @@ fn quote_json(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn cells(list: &[&str]) -> Vec<String> {
-        list.iter().map(|cell| cell.to_string()).collect()
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
     }
 
     #[test]
     fn json_escapes_quotes_and_control_characters() {
-        let json = write(Format::Json, &cells(&["CMD"]), &[cells(&["\"sh\" \u{7}"])], true);
+        let json = write(Format::Json, &names(&["CMD"]), &[vec!["\"sh\" \u{7}"]], true);
         assert_eq!(json, "[\n  {\"CMD\": \"\\\"sh\\\" \\u0007\"}\n]\n");
     }
 
     #[test]
     fn csv_quotes_only_what_needs_it() {
-        let csv = write(Format::Csv, &cells(&["A", "B"]), &[cells(&["x, y", "z"])], true);
+        let csv = write(Format::Csv, &names(&["A", "B"]), &[vec!["x, y", "z"]], true);
         assert_eq!(csv, "A,B\n\"x, y\",z\n");
     }
 
     #[test]
     fn aligned_output_has_no_spaces_at_the_end() {
-        let table = write(Format::Aligned, &cells(&["A", "B"]), &[cells(&["long", ""])], true);
+        let table = write(Format::Aligned, &names(&["A", "B"]), &[vec!["long", ""]], true);
         assert_eq!(table, "A     B\nlong\n");
     }
 }

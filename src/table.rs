@@ -4,7 +4,7 @@ use crate::cells::{count_aligned_words, split_rows};
 use crate::layout::find_columns;
 use crate::names::has_all_names;
 use crate::ruled::{is_rule, split_bordered, split_tabbed, underlined_columns};
-use crate::text::{has_wide_characters, read_lines, remove_escapes, Line, Measure, Word};
+use crate::text::{has_wide_characters, read_lines, Line, Measure, Word};
 
 /// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
 const MAX_TITLE_LINES: usize = 3;
@@ -15,44 +15,42 @@ const MIN_SHARE_OVER_VALUES: f64 = 0.75;
 /// Rows that are enough to tell a title from a header.
 const SAMPLE_ROWS: usize = 50;
 
-pub struct Table {
+pub struct Table<'a> {
     pub names: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    pub rows: Vec<Vec<&'a str>>,
     pub doubtful_lines: Vec<usize>,
     /// Tells which way of counting positions the table was written with.
     aligned_words: usize,
 }
 
-pub struct Tables {
-    pub tables: Vec<Table>,
+pub struct Tables<'a> {
+    pub tables: Vec<Table<'a>>,
     /// Lines with text that are in none of the tables, because they come after a blank line.
     pub unread_lines: usize,
 }
 
-impl Tables {
+impl Tables<'_> {
     fn aligned_words(&self) -> usize {
         self.tables.iter().map(|table| table.aligned_words).sum()
     }
 }
 
-/// Reads the tables that have all the wanted names. The names also tell which line is the header.
-/// Without names, or if no line has them, it reads the table that starts in the first line.
-pub fn read_tables(input: &str, wanted: &[&str]) -> Tables {
-    let input = remove_escapes(input);
-    let found = read_measured(&input, wanted, Measure::Characters);
-    if !has_wide_characters(&input) {
-        return found;
+/// The way of counting positions that puts more values under their headers.
+pub fn find_measure(input: &str, wanted: &[&str]) -> Measure {
+    if !has_wide_characters(input) {
+        return Measure::Characters;
     }
-    let by_position = read_measured(&input, wanted, Measure::Positions);
-    if by_position.aligned_words() > found.aligned_words() {
-        by_position
+    let aligned_words = |measure| read_tables(&read_lines(input, measure), wanted).aligned_words();
+    if aligned_words(Measure::Positions) > aligned_words(Measure::Characters) {
+        Measure::Positions
     } else {
-        found
+        Measure::Characters
     }
 }
 
-fn read_measured(input: &str, wanted: &[&str], measure: Measure) -> Tables {
-    let lines = read_lines(input, measure);
+/// Reads the tables that have all the wanted names. The names also tell which line is the header.
+/// Without names, or if no line has them, it reads the table that starts in the first line.
+pub fn read_tables<'a>(lines: &'a [Line], wanted: &[&str]) -> Tables<'a> {
     let sections: Vec<&[Line]> =
         lines.split(|line| line.is_blank()).filter(|section| !section.is_empty()).flat_map(split_at_titles).collect();
     let found = read_sections_with(wanted, &sections);
@@ -65,7 +63,7 @@ fn read_measured(input: &str, wanted: &[&str], measure: Measure) -> Tables {
 
 /// `netstat` prints a title and another table after the first one, without a blank line. As a row
 /// must not be taken for a title, all the rows before must have digits, and those two lines none.
-fn split_at_titles(section: &[Line]) -> Vec<&[Line]> {
+fn split_at_titles<'a, 'b>(section: &'a [Line<'b>]) -> Vec<&'a [Line<'b>]> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut rows_with_digits = 0;
@@ -101,14 +99,14 @@ fn starts_a_table(lines: &[Line]) -> bool {
 }
 
 /// `kubectl get all` prints several tables: those that have the wanted names are read together.
-fn read_sections_with(wanted: &[&str], sections: &[&[Line]]) -> Tables {
+fn read_sections_with<'a>(wanted: &[&str], sections: &[&'a [Line]]) -> Tables<'a> {
     let mut found = Tables { tables: Vec::new(), unread_lines: 0 };
     if wanted.is_empty() {
         return found;
     }
     for section in sections {
         match section.iter().position(|line| has_all_names(line, wanted)) {
-            Some(header) => found.tables.push(read_section(&section[header..])),
+            Some(header) => found.tables.push(read_section(section[header..].iter().collect())),
             None if !found.tables.is_empty() => found.unread_lines += section.len(),
             None => {}
         }
@@ -117,7 +115,7 @@ fn read_sections_with(wanted: &[&str], sections: &[&[Line]]) -> Tables {
 }
 
 /// Reads the first table, and the ones after it with the same header, as `free -s 1` prints them.
-fn read_first_section(sections: &[&[Line]]) -> Tables {
+fn read_first_section<'a>(sections: &[&'a [Line]]) -> Tables<'a> {
     let mut found = Tables { tables: Vec::new(), unread_lines: 0 };
     // A single line followed by a blank one is a title, unless there is nothing else.
     let first = sections.iter().position(|section| section.len() > 1).unwrap_or(0);
@@ -126,23 +124,24 @@ fn read_first_section(sections: &[&[Line]]) -> Tables {
     };
     let (title, table) = section.split_at(find_header(section));
     // `vmstat 1` prints its title again from time to time.
-    let is_title = |line: &Line| title.iter().any(|other| other.chars == line.chars);
-    let lines: Vec<Line> = table.iter().filter(|line| !is_title(line)).cloned().collect();
-    found.tables.push(read_section(&lines));
+    let is_title = |line: &Line| title.iter().any(|other| other.text() == line.text());
+    let mut lines: Vec<&Line> = table.iter().filter(|line| !is_title(line)).collect();
     for other in &sections[first + 1..] {
-        if other[0].chars == lines[0].chars {
-            found.tables.push(read_section(other));
+        // The columns are found once, from the rows of all of them.
+        if other[0].text() == table[0].text() {
+            lines.extend(&other[1..]);
         } else {
             found.unread_lines += other.len();
         }
     }
+    found.tables.push(read_section(lines));
     found
 }
 
 /// The first line, unless one of the next ones looks more like a header: it has no digits, its
 /// words are over the values below it, and the first line is short or has digits, as titles do.
 fn find_header(lines: &[Line]) -> usize {
-    let is_title = names_groups(&lines[0]) || lines[0].chars.last() == Some(&':');
+    let is_title = names_groups(&lines[0]) || lines[0].text().ends_with(':');
     if is_title && lines.len() > 1 {
         return 1;
     }
@@ -162,13 +161,13 @@ fn find_header(lines: &[Line]) -> usize {
 
 /// `procs -----memory---- ---swap--`: the header of `vmstat` is in the next line.
 fn names_groups(line: &Line) -> bool {
-    let text = line.slice(0, line.chars.len());
-    text.split_whitespace()
+    line.text()
+        .split_whitespace()
         .any(|word| word.starts_with('-') && word.ends_with('-') && !word.trim_matches('-').is_empty())
 }
 
 fn has_digits(line: &Line) -> bool {
-    line.chars.iter().any(char::is_ascii_digit)
+    line.text().bytes().any(|byte| byte.is_ascii_digit())
 }
 
 /// The share of the words of a line that start or end where the values of the next lines do.
@@ -186,16 +185,17 @@ fn share_over_values(lines: &[Line], index: usize) -> f64 {
 }
 
 /// Reads a table that starts in the first line.
-fn read_section(lines: &[Line]) -> Table {
-    if let Some((names, rows)) = split_bordered(lines).or_else(|| split_tabbed(lines)) {
+fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
+    if let Some((names, rows)) = split_bordered(&lines).or_else(|| split_tabbed(&lines)) {
         return Table { names, rows, doubtful_lines: Vec::new(), aligned_words: 0 };
     }
-    let header = &lines[0];
+    let header = lines[0];
     let underlined = lines.get(1).and_then(|line| underlined_columns(header, line));
     let first_row = if underlined.is_some() { 2 } else { 1 };
     // Some commands print the header again from time to time.
-    let is_row = |line: &&Line| line.chars != header.chars && !is_rule(line);
-    let rows: Vec<Line> = lines[first_row..].iter().filter(is_row).cloned().collect();
+    let is_header = |line: &Line| lines[..first_row].iter().any(|top| top.text() == line.text());
+    let is_row = |line: &&Line| !is_header(line) && !is_rule(line);
+    let rows: Vec<&Line> = lines[first_row..].iter().copied().filter(is_row).collect();
     let columns = underlined.unwrap_or_else(|| find_columns(header, &rows));
     let aligned_words = count_aligned_words(&columns, &rows);
     let cells = split_rows(&columns, &rows);

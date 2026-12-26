@@ -17,8 +17,8 @@ const SAMPLE_ROWS: usize = 1000;
 /// From this cost, the row is reported as doubtful.
 const DOUBTFUL_COST: f64 = 2.0;
 
-pub struct Cells {
-    pub rows: Vec<Vec<String>>,
+pub struct Cells<'a> {
+    pub rows: Vec<Vec<&'a str>>,
     /// Numbers of the lines that could be read in more than one way.
     pub doubtful_lines: Vec<usize>,
 }
@@ -29,13 +29,13 @@ struct Usage {
     several_words: f64,
 }
 
-pub fn split_rows(columns: &[Column], rows: &[Line]) -> Cells {
+pub fn split_rows<'a>(columns: &[Column], rows: &[&'a Line]) -> Cells<'a> {
     let (straight, pushed): (Vec<&Line>, Vec<&Line>) = rows.iter().partition(|row| lines_up(columns, row));
     let usage = if pushed.is_empty() { Vec::new() } else { measure_usage(columns, &straight) };
     let mut cells = Cells { rows: Vec::with_capacity(rows.len()), doubtful_lines: Vec::new() };
     for row in rows {
-        if lines_up(columns, row) {
-            cells.rows.push(columns.iter().map(|column| row.slice(column.start, column.end)).collect());
+        if let Some(values) = cut_row(columns, row) {
+            cells.rows.push(values);
             continue;
         }
         let (values, cost) = fit_words(columns, &usage, row);
@@ -48,7 +48,7 @@ pub fn split_rows(columns: &[Column], rows: &[Line]) -> Cells {
 }
 
 /// How many words of the first rows start or end where a header does.
-pub fn count_aligned_words(columns: &[Column], rows: &[Line]) -> usize {
+pub fn count_aligned_words(columns: &[Column], rows: &[&Line]) -> usize {
     let is_aligned = |word: &Word| columns.iter().any(|c| c.header.start == word.start || c.header.end == word.end);
     rows.iter().take(SAMPLE_ROWS).map(|row| row.words().iter().filter(|word| is_aligned(word)).count()).sum()
 }
@@ -61,6 +61,38 @@ fn lines_up(columns: &[Column], row: &Line) -> bool {
         .all(|column| column.start == 0 || !(row.is_filled(column.start - 1) && row.is_filled(column.start)))
 }
 
+/// Cuts a row at the starts of the columns, or a bit before when a number is longer than the ones
+/// that were used to find the columns. `None` if a long value pushed the others.
+fn cut_row<'a>(columns: &[Column], row: &'a Line) -> Option<Vec<&'a str>> {
+    let mut values = vec![""; columns.len()];
+    let mut end = usize::MAX;
+    for (index, column) in columns.iter().enumerate().rev() {
+        let start = value_start(column, row)?;
+        values[index] = row.slice(start, end);
+        end = start;
+    }
+    Some(values)
+}
+
+/// Where the value of a column starts in a row.
+fn value_start(column: &Column, row: &Line) -> Option<usize> {
+    let mut start = column.start;
+    let is_crossed = start > 0 && row.is_filled(start - 1) && row.is_filled(start);
+    if !is_crossed {
+        return Some(start);
+    }
+    let header_end = column.header.end;
+    let ends_under_header = (start..header_end).all(|position| row.is_filled(position)) && !row.is_filled(header_end);
+    if column.align != Align::Right || !ends_under_header {
+        return None;
+    }
+    while start > 0 && row.is_filled(start - 1) {
+        start -= 1;
+    }
+    let is_number = row.char_at(start).is_some_and(|c| c.is_ascii_digit());
+    is_number.then_some(start)
+}
+
 fn measure_usage(columns: &[Column], rows: &[&Line]) -> Vec<Usage> {
     let total = rows.len() as f64;
     columns
@@ -69,7 +101,7 @@ fn measure_usage(columns: &[Column], rows: &[&Line]) -> Vec<Usage> {
             if rows.is_empty() {
                 return Usage { filled: 1.0, several_words: 0.0 };
             }
-            let values: Vec<String> = rows.iter().map(|row| row.slice(column.start, column.end)).collect();
+            let values: Vec<&str> = rows.iter().map(|row| row.slice(column.start, column.end)).collect();
             let filled = values.iter().filter(|value| !value.is_empty()).count();
             let several_words = values.iter().filter(|value| value.contains(' ')).count();
             Usage { filled: filled as f64 / total, several_words: several_words as f64 / total }
@@ -90,7 +122,7 @@ struct Step {
 const UNREACHED: Step = Step { cost: f64::INFINITY, count: 0, shift: 0 };
 
 /// Gives the words of a row to the columns, in order, in the way that costs least.
-fn fit_words(columns: &[Column], usage: &[Usage], row: &Line) -> (Vec<String>, f64) {
+fn fit_words<'a>(columns: &[Column], usage: &[Usage], row: &'a Line) -> (Vec<&'a str>, f64) {
     let words = row.words();
     // steps[c][w] gives the first `w` words to the first `c` columns.
     let mut steps = vec![vec![UNREACHED; words.len() + 1]; columns.len() + 1];
@@ -119,12 +151,12 @@ fn fit_words(columns: &[Column], usage: &[Usage], row: &Line) -> (Vec<String>, f
 }
 
 /// Follows the steps back from the last column to the first one.
-fn read_steps(steps: &[Vec<Step>], row: &Line, words: &[Word]) -> Vec<String> {
+fn read_steps<'a>(steps: &[Vec<Step>], row: &'a Line, words: &[Word]) -> Vec<&'a str> {
     let mut used = words.len();
     let mut values = Vec::with_capacity(steps.len() - 1);
     for step in steps[1..].iter().rev() {
         let count = step[used].count;
-        let value = if count == 0 { String::new() } else { row.slice(words[used - count].start, words[used - 1].end) };
+        let value = if count == 0 { "" } else { row.slice(words[used - count].start, words[used - 1].end) };
         values.push(value);
         used -= count;
     }

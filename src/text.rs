@@ -1,5 +1,7 @@
 //! Lines as the terminal shows them, and the words in them.
 
+use std::borrow::Cow;
+
 use crate::number::NO_BREAK_SPACES;
 
 const TAB_WIDTH: usize = 8;
@@ -30,37 +32,74 @@ pub struct Word {
     pub end: usize,
 }
 
-/// One line of input. Columns are found by position, so it is kept as characters.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
+/// One line of input, as the terminal shows it: with tabs as spaces. Columns are found by position.
+#[derive(Debug)]
+pub struct Line<'a> {
     pub number: usize,
-    pub chars: Vec<char>,
-    /// The text between tabs, if the line has any.
-    pub tabbed: Option<Vec<String>>,
+    source: &'a str,
+    text: Cow<'a, str>,
+    /// `None` if each byte of the text is one position, as in most lines.
+    placed: Option<Placed>,
 }
 
-impl Line {
+/// What is in each position of a line.
+#[derive(Debug)]
+struct Placed {
+    chars: Vec<char>,
+    /// The byte of the text where each position starts, and the length of the text at the end.
+    offsets: Vec<usize>,
+}
+
+impl<'a> Line<'a> {
+    fn new(number: usize, source: &'a str, measure: Measure) -> Line<'a> {
+        let text = source.trim_end();
+        if text.is_ascii() && !text.contains('\t') {
+            return Line { number, source, text: Cow::Borrowed(text), placed: None };
+        }
+        let (text, placed) = place(text, measure);
+        Line { number, source, text: Cow::Owned(text), placed: Some(placed) }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// How many positions the line takes.
+    pub fn len(&self) -> usize {
+        self.placed.as_ref().map_or(self.text.len(), |placed| placed.chars.len())
+    }
+
+    /// The text between tabs, if the line has any.
+    pub fn tabbed_cells(&self) -> Option<Vec<&'a str>> {
+        self.source.contains('\t').then(|| self.source.split('\t').map(str::trim).collect())
+    }
+
     pub fn is_blank(&self) -> bool {
-        self.chars.iter().all(|c| c.is_whitespace())
+        self.text.trim_start().is_empty()
+    }
+
+    pub fn char_at(&self, position: usize) -> Option<char> {
+        match &self.placed {
+            None => self.text.as_bytes().get(position).map(|byte| char::from(*byte)),
+            Some(placed) => placed.chars.get(position).copied(),
+        }
     }
 
     pub fn is_filled(&self, position: usize) -> bool {
-        self.chars.get(position).is_some_and(|c| !c.is_whitespace() || self.is_inside_number(position))
+        self.char_at(position).is_some_and(|c| !c.is_whitespace() || self.is_inside_number(position))
     }
 
     /// True for the no-break space of `1 024`.
     fn is_inside_number(&self, position: usize) -> bool {
-        let is_digit = |position: usize| self.chars.get(position).is_some_and(char::is_ascii_digit);
-        NO_BREAK_SPACES.contains(&self.chars[position])
-            && position > 0
-            && is_digit(position - 1)
-            && is_digit(position + 1)
+        let is_digit = |position: usize| self.char_at(position).is_some_and(|c| c.is_ascii_digit());
+        let is_no_break_space = self.char_at(position).is_some_and(|c| NO_BREAK_SPACES.contains(&c));
+        is_no_break_space && position > 0 && is_digit(position - 1) && is_digit(position + 1)
     }
 
     pub fn words(&self) -> Vec<Word> {
         let mut words = Vec::new();
         let mut start = None;
-        for position in 0..=self.chars.len() {
+        for position in 0..=self.len() {
             match (start, self.is_filled(position)) {
                 (None, true) => start = Some(position),
                 (Some(first), false) => {
@@ -74,31 +113,26 @@ impl Line {
     }
 
     /// The text between two positions, without the spaces around it.
-    pub fn slice(&self, start: usize, end: usize) -> String {
-        let end = end.min(self.chars.len());
+    pub fn slice(&self, start: usize, end: usize) -> &str {
+        let end = end.min(self.len());
         let start = start.min(end);
-        let text: String = self.chars[start..end].iter().filter(|c| **c != WIDE_FILLER).collect();
-        text.trim().to_string()
+        let bytes = match &self.placed {
+            None => start..end,
+            Some(placed) => placed.offsets[start]..placed.offsets[end],
+        };
+        self.text[bytes].trim()
     }
 }
 
-/// Splits the input into lines, with tabs as spaces.
-pub fn read_lines(input: &str, measure: Measure) -> Vec<Line> {
-    input
-        .split('\n')
-        .enumerate()
-        .map(|(index, text)| Line {
-            number: index + 1,
-            chars: place(text.trim_end(), measure),
-            tabbed: text.contains('\t').then(|| text.split('\t').map(|cell| cell.trim().to_string()).collect()),
-        })
-        .collect()
+/// Splits the input into lines.
+pub fn read_lines(input: &str, measure: Measure) -> Vec<Line<'_>> {
+    input.split('\n').enumerate().map(|(index, text)| Line::new(index + 1, text, measure)).collect()
 }
 
 /// Removes colour and cursor codes, such as `ESC [ 3 1 m`.
-pub fn remove_escapes(input: &str) -> String {
+pub fn remove_escapes(input: &str) -> Cow<'_, str> {
     if !input.contains(ESCAPE) {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -116,7 +150,7 @@ pub fn remove_escapes(input: &str) -> String {
             }
         }
     }
-    output
+    Cow::Owned(output)
 }
 
 pub fn has_wide_characters(input: &str) -> bool {
@@ -127,21 +161,34 @@ fn is_wide(c: char) -> bool {
     WIDE_RANGES.iter().any(|(first, last)| (*first..=*last).contains(&c))
 }
 
-/// Puts each character in its position.
-fn place(text: &str, measure: Measure) -> Vec<char> {
-    let mut chars = Vec::with_capacity(text.len());
-    for c in text.chars() {
+/// Turns tabs into spaces, and puts each character in its position.
+fn place(source: &str, measure: Measure) -> (String, Placed) {
+    let mut text = String::with_capacity(source.len());
+    let mut placed = Placed { chars: Vec::with_capacity(source.len()), offsets: Vec::with_capacity(source.len() + 1) };
+    for c in source.chars() {
         if c == '\t' {
-            let next_stop = (chars.len() / TAB_WIDTH + 1) * TAB_WIDTH;
-            chars.resize(next_stop, ' ');
+            let next_stop = (placed.chars.len() / TAB_WIDTH + 1) * TAB_WIDTH;
+            for _ in placed.chars.len()..next_stop {
+                placed.push(' ', text.len());
+                text.push(' ');
+            }
             continue;
         }
-        chars.push(c);
+        placed.push(c, text.len());
+        text.push(c);
         if measure == Measure::Positions && is_wide(c) {
-            chars.push(WIDE_FILLER);
+            placed.push(WIDE_FILLER, text.len());
         }
     }
-    chars
+    placed.offsets.push(text.len());
+    (text, placed)
+}
+
+impl Placed {
+    fn push(&mut self, c: char, offset: usize) {
+        self.chars.push(c);
+        self.offsets.push(offset);
+    }
 }
 
 #[cfg(test)]

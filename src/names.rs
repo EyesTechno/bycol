@@ -13,7 +13,7 @@ fn simplify(name: &str) -> String {
 
 /// True if the line has every one of these names, as whole words.
 pub fn has_all_names(line: &Line, wanted: &[&str]) -> bool {
-    let words: Vec<String> = line.words().iter().map(|word| simplify(&line.slice(word.start, word.end))).collect();
+    let words: Vec<String> = line.words().iter().map(|word| simplify(line.slice(word.start, word.end))).collect();
     wanted.iter().all(|name| {
         let name = simplify(name);
         (0..words.len()).any(|start| starts_with_words(&words[start..], &name))
