@@ -31,14 +31,17 @@ fn starts_with_words(words: &[String], name: &str) -> bool {
     false
 }
 
-/// The position of the column: by its exact name, its simplified name, the start of its name,
-/// or its number.
+/// The position of the column: by its exact name, the same in other case, its simplified name, the
+/// start of its name, or its number.
 pub fn find_column(names: &[String], wanted: &str) -> Result<usize, String> {
     let simple = simplify(wanted);
-    let rules: [&dyn Fn(&str) -> bool; 3] =
-        [&|name| name == wanted, &|name| !name.is_empty() && simplify(name) == simple, &|name| {
-            !simple.is_empty() && simplify(name).starts_with(&simple)
-        }];
+    let lowercase = wanted.to_lowercase();
+    let rules: [&dyn Fn(&str) -> bool; 4] = [
+        &|name| name == wanted,
+        &|name| name.to_lowercase() == lowercase,
+        &|name| !name.is_empty() && simplify(name) == simple,
+        &|name| !simple.is_empty() && simplify(name).starts_with(&simple),
+    ];
     for rule in rules {
         let matches: Vec<usize> = (0..names.len()).filter(|index| rule(&names[*index])).collect();
         match matches.as_slice() {
@@ -77,6 +80,13 @@ mod tests {
     #[test]
     fn an_exact_name_wins_over_a_longer_one() {
         assert_eq!(find_column(&names(&["NAMESPACE", "NAME"]), "name"), Ok(1));
+    }
+
+    #[test]
+    fn a_symbol_tells_two_names_apart() {
+        let columns = names(&["USED", "%USED"]);
+        assert_eq!(find_column(&columns, "used"), Ok(0));
+        assert_eq!(find_column(&columns, "%used"), Ok(1));
     }
 
     #[test]

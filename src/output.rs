@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use crate::text;
+
 /// Spaces between two columns.
 const GUTTER: usize = 2;
 
@@ -51,7 +53,7 @@ fn write_aligned(lines: &[&[&str]]) -> String {
     let mut widths = vec![0; columns];
     for cells in lines {
         for (width, cell) in widths.iter_mut().zip(*cells) {
-            *width = cell.chars().count().max(*width);
+            *width = text::width(cell).max(*width);
         }
     }
     let mut output = String::new();
@@ -64,7 +66,7 @@ fn write_aligned(lines: &[&[&str]]) -> String {
                 output.push_str(cell);
                 missing_spaces = 0;
             }
-            missing_spaces += width + GUTTER - cell.chars().count();
+            missing_spaces += width + GUTTER - text::width(cell);
         }
         output.push('\n');
     }
@@ -142,6 +144,12 @@ mod tests {
     fn csv_quotes_only_what_needs_it() {
         let csv = write(Format::Csv, &names(&["A", "B"]), &[vec!["x, y", "z"]], true);
         assert_eq!(csv, "A,B\n\"x, y\",z\n");
+    }
+
+    #[test]
+    fn wide_characters_take_two_positions() {
+        let table = write(Format::Aligned, &names(&["文件系统", "B"]), &[vec!["tmpfs", "0"]], true);
+        assert_eq!(table, "文件系统  B\ntmpfs     0\n");
     }
 
     #[test]

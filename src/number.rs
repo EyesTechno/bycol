@@ -31,9 +31,12 @@ pub fn find_decimal_mark<'a>(values: impl Iterator<Item = &'a str>) -> DecimalMa
     found
 }
 
+pub fn is_in_number(c: char) -> bool {
+    c.is_ascii_digit() || "+-.,".contains(c) || NO_BREAK_SPACES.contains(&c)
+}
+
 /// Separates `1,8` from `T` in `1,8T`.
 pub fn split_number(text: &str) -> (&str, &str) {
-    let is_in_number = |c: char| c.is_ascii_digit() || "+-.,".contains(c) || NO_BREAK_SPACES.contains(&c);
     let end = text.find(|c| !is_in_number(c)).unwrap_or(text.len());
     text.split_at(end)
 }

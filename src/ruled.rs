@@ -1,7 +1,8 @@
 //! Tables that say where their columns are: with borders, as psql, MySQL and Markdown, with tabs,
-//! or with dashes under the header.
+//! with only numbers, or with dashes under the header.
 
 use crate::layout::{Align, Column};
+use crate::number::is_in_number;
 use crate::text::Line;
 
 /// A line this short, such as `--`, can be a value.
@@ -17,6 +18,21 @@ pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
     let rows: Vec<Vec<&str>> = lines[1..].iter().map(|line| line.tabbed_cells()).collect::<Option<_>>()?;
     let is_regular = names.iter().all(|name| !name.is_empty()) && rows.iter().all(|row| row.len() == names.len());
     is_regular.then(|| (to_strings(&names), rows))
+}
+
+/// A table of numbers with as many in each row as words in the header, as in `vmstat`. A number has
+/// no spaces, so there is one column for each word, also where they do not line up.
+pub fn split_numbers<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
+    let names = split_words(lines[0]);
+    let rows: Vec<Vec<&str>> =
+        lines[1..].iter().filter(|line| line.text() != lines[0].text()).map(|line| split_words(line)).collect();
+    let is_number = |word: &&str| word.starts_with(|c: char| c.is_ascii_digit()) && word.chars().all(is_in_number);
+    let is_regular = !rows.is_empty() && rows.iter().all(|row| row.len() == names.len() && row.iter().all(is_number));
+    is_regular.then(|| (to_strings(&names), rows))
+}
+
+fn split_words<'a>(line: &'a Line) -> Vec<&'a str> {
+    line.words().iter().map(|word| line.slice(word.start, word.end)).collect()
 }
 
 /// A table with vertical borders.

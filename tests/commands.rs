@@ -188,6 +188,27 @@ fn a_column_without_a_name_is_kept() {
 }
 
 #[test]
+fn a_size_with_a_space_before_its_unit_is_one_value() {
+    let ceph = "\
+CLASS    SIZE   AVAIL     USED  RAW USED  %RAW USED
+hdd    32 GiB  23 GiB  9.1 GiB   9.1 GiB      28.40
+ssd    16 GiB  15 GiB  1.0 GiB   1.0 GiB       6.25
+";
+    let columns = output(ceph, &["class", "raw used", "%raw used", "-w", "avail>20GiB", "--csv"]);
+    assert_eq!(columns, "CLASS,RAW USED,%RAW USED\nhdd,9.1 GiB,28.40\n");
+}
+
+#[test]
+fn a_table_of_numbers_has_a_column_for_each_word() {
+    let vmstat = "\
+procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----
+ r  b 交换 空闲 缓冲 缓存   si   so    bi    bo   in   cs us sy id wa st
+ 1  0  43560 2136756 312876 4630140   29   58   326   433 1246 2379 31  4 65  0  0
+";
+    assert_eq!(output(vmstat, &["空闲", "cs", "us", "--csv"]), "空闲,cs,us\n2136756,2379,31\n");
+}
+
+#[test]
 fn a_title_before_the_header_is_skipped() {
     assert_eq!(output(NETSTAT, &["foreign address", "-w", "state=established"]), "10.0.0.9:51234\n");
 }
