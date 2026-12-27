@@ -14,6 +14,7 @@ mod options;
 mod output;
 mod pick;
 mod ruled;
+mod section;
 mod spaced;
 mod stream;
 mod table;

@@ -1,24 +1,17 @@
 //! Turns the output of a command into tables.
 
-use crate::cells::{count_aligned_words, split_rows};
-use crate::even::{has_aligning_spaces, is_collapsed, split_evenly, EvenTable};
 use crate::header::{
-    find_header, has_digits, has_rest_of_names, is_summary, is_title, names_groups, share_over_values, MAX_TITLE_LINES,
-    SAMPLE_ROWS,
+    find_header, has_digits, is_summary, is_title, names_groups, share_over_values, MAX_TITLE_LINES, SAMPLE_ROWS,
 };
-use crate::layout::{find_layout, Column, Layout};
 use crate::names::has_all_names;
-use crate::ruled::{
-    find_underline, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns, RuledTable,
-};
+use crate::ruled::is_border_rule;
+use crate::section::read_section;
 use crate::text::{read_lines, Line, Measure};
 
 /// `Active routing sockets`: a title between two tables is a sentence.
 const MIN_TITLE_WORDS: usize = 3;
 /// Lines that are enough to choose how to count positions.
 const MEASURED_LINES: usize = 2000;
-/// `systemctl` writes one of these before some units, out of the columns.
-const UNIT_MARKS: [char; 4] = ['●', '○', '×', '↻'];
 /// `LOAD   = Reflects whether…`, or `Legend: LOAD   → Reflects whether…`.
 const DEFINING_WORDS: [&str; 2] = ["=", "→"];
 const MAX_WORDS_BEFORE_DEFINITION: usize = 2;
@@ -32,11 +25,11 @@ pub struct Table<'a> {
     pub names: Vec<String>,
     pub rows: Vec<Row<'a>>,
     pub doubtful_lines: Vec<usize>,
-    has_clear_columns: bool,
+    pub has_clear_columns: bool,
     /// Lines that are not rows, such as the ones with more about the row before them.
-    continuing_lines: Vec<usize>,
+    pub continuing_lines: Vec<usize>,
     /// Tells which way of counting positions the table was written with.
-    aligned_words: usize,
+    pub aligned_words: usize,
 }
 
 pub struct Tables<'a> {
@@ -153,7 +146,7 @@ fn read_sections_with<'a>(wanted: &[&str], sections: &[&'a [Line]]) -> Tables<'a
         match section.iter().position(|line| has_all_names(line, wanted) && !is_definition(line)) {
             Some(header) => {
                 let parts = split_at_headers(&section[header..], &section[header]);
-                found.tables.extend(parts.into_iter().map(|part| read_section(part.iter().collect())));
+                found.tables.extend(parts.into_iter().map(|part| read_section(&part.iter().collect::<Vec<_>>())));
             }
             None if !found.tables.is_empty() => found.unread_lines.extend(section.iter().map(|line| line.number)),
             None => {}
@@ -189,12 +182,12 @@ fn read_first_section<'a>(sections: &[&'a [Line]]) -> Tables<'a> {
             // The columns are found once, from the rows of all of them.
             lines.extend(&part[1..]);
         } else if has_same_words(&part[0], header) {
-            other_tables.push(read_section(part.iter().collect()));
+            other_tables.push(read_section(&part.iter().collect::<Vec<_>>()));
         } else {
             found.unread_lines.extend(part.iter().map(|line| line.number));
         }
     }
-    let first_table = read_section(lines);
+    let first_table = read_section(&lines);
     let (same_columns, different): (Vec<Table>, Vec<Table>) =
         other_tables.into_iter().partition(|table| table.names == first_table.names);
     found.unread_lines.extend(different.iter().flat_map(|table| &table.rows).map(|row| row.line));
@@ -219,74 +212,4 @@ fn split_at_headers<'a, 'b>(lines: &'a [Line<'b>], header: &Line) -> Vec<&'a [Li
 
 fn has_same_words(line: &Line, other: &Line) -> bool {
     line.text().split_whitespace().eq(other.text().split_whitespace())
-}
-
-/// Reads a table that starts in the first line.
-fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
-    let split = split_bordered(&lines).or_else(|| split_tabbed(&lines));
-    if let Some(RuledTable { names, rows, unread_lines }) = split {
-        return Table { continuing_lines: unread_lines, ..Table::new(names, rows, true) };
-    }
-    let underline = find_underline(&lines);
-    if underline.is_none() {
-        if let Some(EvenTable { names, rows, is_certain }) = split_evenly(&lines) {
-            let doubtful_lines = if is_certain { Vec::new() } else { rows.iter().map(|row| row.line).collect() };
-            return Table { doubtful_lines, ..Table::new(names, rows, true) };
-        }
-    }
-    let header = lines[0];
-    let has_two_lines = underline.is_none() && has_rest_of_names(&lines);
-    let first_row = match &underline {
-        Some((header_lines, _)) => header_lines + 1,
-        None => 1 + usize::from(has_two_lines),
-    };
-    // Some commands print the header again from time to time.
-    let is_header = |line: &Line| lines[..first_row].iter().any(|top| top.text() == line.text());
-    let is_row = |line: &&Line| !is_header(line) && !is_rule(line);
-    // `ss -i` writes the details of each socket under it.
-    let is_continuing = |line: &&Line| line.starts_with_tab() && !header.has_tabs();
-    let (continuing, rows): (Vec<&Line>, Vec<&Line>) =
-        lines[first_row..].iter().copied().filter(is_row).partition(is_continuing);
-    // Over dashes, names as long as their columns have one space between them also when nothing is lost.
-    let is_aligned = underline.is_some() && rows.iter().any(|row| has_aligning_spaces(row));
-    let Layout { mut columns, is_clear } = match underline {
-        Some((header_lines, marks)) => {
-            Layout { columns: underlined_columns(&lines[..header_lines], &marks, &rows), is_clear: true }
-        }
-        None => find_layout(header, &rows),
-    };
-    if has_two_lines {
-        add_rest_of_names(&mut columns, lines[1]);
-    }
-    let aligned_words = count_aligned_words(&columns, &rows);
-    let mut cells = split_rows(&columns, &rows);
-    if is_collapsed(&lines) && !is_aligned {
-        cells.doubtful_lines = rows.iter().map(|line| line.number).collect();
-    }
-    if columns[0].header.start > 0 {
-        for row in &mut cells.rows {
-            row.cells[0] = remove_unit_mark(row.cells[0]);
-        }
-    }
-    Table {
-        names: columns.into_iter().map(|column| column.name).collect(),
-        rows: cells.rows,
-        doubtful_lines: cells.doubtful_lines,
-        has_clear_columns: is_clear,
-        continuing_lines: continuing.iter().map(|line| line.number).collect(),
-        aligned_words,
-    }
-}
-
-fn add_rest_of_names(columns: &mut [Column], line: &Line) {
-    for word in line.words() {
-        if let Some(column) = columns.iter_mut().find(|column| column.header.start == word.start) {
-            column.name = format!("{} {}", column.name, line.slice(word.start, word.end));
-        }
-    }
-}
-
-fn remove_unit_mark(value: &str) -> &str {
-    let name = value.strip_prefix(UNIT_MARKS).and_then(|rest| rest.strip_prefix(' '));
-    name.map_or(value, str::trim_start)
 }
