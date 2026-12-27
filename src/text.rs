@@ -1,11 +1,14 @@
 //! Lines as the terminal shows them, and the words in them.
 
 use std::borrow::Cow;
+use std::iter::Peekable;
+use std::str::Chars;
 
 use crate::number::NO_BREAK_SPACES;
 
 const TAB_WIDTH: usize = 8;
 const ESCAPE: char = '\u{1b}';
+const BELL: char = '\u{7}';
 /// Ceph and Podman write these after a space: `9.1 GiB`. A lone `B` is not here: it can be a value.
 const SPACED_UNITS: [&str; 12] = ["kB", "KB", "MB", "GB", "TB", "PB", "KiB", "kiB", "MiB", "GiB", "TiB", "PiB"];
 /// Fills the positions after the first one of a character that takes several.
@@ -161,7 +164,7 @@ pub fn read_lines(input: &str, measure: Measure) -> Vec<Line<'_>> {
     input.split('\n').enumerate().map(|(index, text)| Line::new(index + 1, text, measure)).collect()
 }
 
-/// Removes colour and cursor codes, such as `ESC [ 3 1 m`.
+/// Removes colour and cursor codes, such as `ESC [ 3 1 m`, and the address of a link.
 pub fn remove_escapes(input: &str) -> Cow<'_, str> {
     if !input.contains(ESCAPE) {
         return Cow::Borrowed(input);
@@ -173,16 +176,33 @@ pub fn remove_escapes(input: &str) -> Cow<'_, str> {
             output.push(c);
             continue;
         }
-        if chars.next_if_eq(&'[').is_some() {
+        match chars.next_if(|c| matches!(c, '[' | ']' | '(')) {
             // The code ends at its first letter.
-            for code in chars.by_ref() {
-                if code.is_ascii_alphabetic() {
-                    break;
-                }
+            Some('[') => {
+                chars.by_ref().find(char::is_ascii_alphabetic);
             }
+            Some(']') => skip_link(&mut chars),
+            // `ESC ( B`, from `tput sgr0`.
+            Some(_) => {
+                chars.next();
+            }
+            None => {}
         }
     }
     Cow::Owned(output)
+}
+
+/// `ESC ] 8 ; ; address` ends with a bell or with `ESC \`. One that is not finished ends with its line.
+fn skip_link(chars: &mut Peekable<Chars>) {
+    while let Some(c) = chars.next_if(|c| *c != '\n') {
+        if c == BELL {
+            return;
+        }
+        if c == ESCAPE {
+            chars.next_if_eq(&'\\');
+            return;
+        }
+    }
 }
 
 fn positions(c: char, measure: Measure) -> usize {
@@ -246,6 +266,11 @@ mod tests {
     #[test]
     fn colours_do_not_move_the_columns() {
         assert_eq!(remove_escapes("\u{1b}[1;32mUp\u{1b}[0m 3"), "Up 3");
+    }
+
+    #[test]
+    fn a_link_without_an_end_only_loses_its_line() {
+        assert_eq!(remove_escapes("web \u{1b}]8;;https://exam\ndb"), "web \ndb");
     }
 
     #[test]
