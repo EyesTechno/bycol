@@ -113,7 +113,7 @@ The mistakes that are left are mostly in tables that someone edited by hand, or 
 cargo test
 ```
 
-`src/layout.rs` finds the columns, `src/cells.rs` cuts the rows and repairs the ones that moved, and `tests/commands.rs` runs the program on the output of real commands. If it reads a table wrongly, open an issue with the output, after taking out private names.
+If it reads a table wrongly, open an issue with the output, after taking out private names. [CONTRIBUTING.md](CONTRIBUTING.md) says where each thing is and how to correct one.
 
 To release, change the version in `Cargo.toml` and push a tag such as `v0.2.0`. GitHub builds the programs for Linux, macOS and Windows and leaves them, with their checksums, in a draft release.
 
