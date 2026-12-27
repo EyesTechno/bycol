@@ -5,12 +5,14 @@ use std::mem;
 
 use crate::layout::{Align, Column};
 use crate::table::Row;
-use crate::text::Line;
+use crate::text::{Line, Word};
 
 /// A line this short, such as `--`, can be a value.
 const MIN_RULE_LENGTH: usize = 10;
 /// `aws` writes a line, a title and another line before the header.
 const MAX_LINES_BEFORE_HEADER: usize = 4;
+/// The first rows are enough to find the columns of a long table.
+const SAMPLE_ROWS: usize = 5000;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
 /// `psql` writes one of these next to the border when the value goes on in the next line.
 const CONTINUING_MARKS: [char; 2] = ['+', '↵'];
@@ -141,21 +143,35 @@ pub fn is_rule(line: &Line) -> bool {
     line.len() >= MIN_RULE_LENGTH && line.text().chars().all(|c| matches!(c, '-' | '=' | '─'))
 }
 
-/// The columns of a header with a line of dashes under each name, as in `pip list`.
-pub fn underlined_columns(header: &Line, underline: &Line) -> Option<Vec<Column>> {
-    let marks = underline.words();
+/// The dashes under each name of a header, as in `pip list`.
+pub fn find_marks(underline: &Line) -> Option<Vec<Word>> {
     let is_underline = underline.text().chars().all(|c| matches!(c, '-' | '=' | ' '));
-    if !is_underline || marks.len() < 2 {
-        return None;
-    }
-    let columns = marks
-        .iter()
-        .enumerate()
-        .map(|(index, mark)| {
-            let start = if index == 0 { 0 } else { mark.start };
-            let end = marks.get(index + 1).map_or(usize::MAX, |next| next.start);
-            Column { name: header.slice(start, end).to_string(), header: *mark, align: Align::Left, start, end }
+    Some(underline.words()).filter(|marks| is_underline && marks.len() > 1)
+}
+
+pub fn underlined_columns(header: &Line, marks: &[Word], rows: &[&Line]) -> Vec<Column> {
+    let mut starts = vec![0];
+    starts.extend(marks.windows(2).map(|pair| find_start(pair[0], pair[1], rows)));
+    (0..marks.len())
+        .map(|index| {
+            let next_mark = marks.get(index + 1).map_or(usize::MAX, |next| next.start);
+            let name_start = if index == 0 { 0 } else { marks[index].start };
+            Column {
+                name: header.slice(name_start, next_mark).to_string(),
+                header: marks[index],
+                align: Align::Left,
+                start: starts[index],
+                end: starts.get(index + 1).copied().unwrap_or(usize::MAX),
+            }
         })
-        .collect();
-    Some(columns)
+        .collect()
+}
+
+/// PowerShell writes dashes only under the name, and a long number starts before them. So the column
+/// starts where the fewest rows have text, as near as possible to its dashes.
+fn find_start(previous: Word, mark: Word, rows: &[&Line]) -> usize {
+    let rows = &rows[..rows.len().min(SAMPLE_ROWS)];
+    let count_filled = |position: &usize| rows.iter().filter(|row| row.is_filled(*position)).count();
+    let gap = (previous.end..mark.start).rev().min_by_key(count_filled);
+    gap.map_or(mark.start, |position| position + 1)
 }

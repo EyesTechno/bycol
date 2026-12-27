@@ -324,6 +324,36 @@ fn an_underlined_header_is_read() {
 }
 
 #[test]
+fn dashes_only_under_the_names_are_not_a_row() {
+    let processes = "
+ NPM(K)    PM(M)      WS(M)     CPU(s)      Id  SI ProcessName
+ ------    -----      -----     ------      --  -- -----------
+      0     0.00       0.42       0.00       1   1 sleep
+     12   104.10    1220.91       0.35   10044  44 pwsh
+";
+    assert_eq!(
+        output(processes, &["id", "ws", "processname", "--csv"]),
+        "Id,WS(M),ProcessName\n1,0.42,sleep\n10044,1220.91,pwsh\n"
+    );
+}
+
+#[test]
+fn a_long_value_can_start_before_the_dashes() {
+    let files = "\
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+d-----         3/12/2026   9:01 AM                My Documents
+-a----         3/12/2026  10:22 PM       12345678 report final.docx
+";
+    let read = "\
+Mode,LastWriteTime,Length,Name
+d-----,3/12/2026   9:01 AM,,My Documents
+-a----,3/12/2026  10:22 PM,12345678,report final.docx
+";
+    assert_eq!(output(files, &["--csv"]), read);
+}
+
+#[test]
 fn tabs_between_columns_are_read() {
     assert_eq!(
         output("id\tfull name\tcity\n1\tAna\t\n2\tLeo Paz\tVigo\n", &["full", "city", "--csv"]),
