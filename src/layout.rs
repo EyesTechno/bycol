@@ -90,11 +90,17 @@ fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> (Vec<
     if words.len() > 1 && header.slice(words[0].start, words[0].end) == COMMENT_MARK {
         words.remove(0);
     }
-    if let Some(names) = spaced_names(&words, row_words) {
+    if let Some(names) = spaced_names(header, &words, rows, row_words) {
         return (names, true);
     }
     let evidence: Vec<Evidence> =
         words.windows(2).map(|pair| compare_words(header, pair[0], pair[1], rows, row_words)).collect();
+    // In `CHART VERSION APP VERSION` over `1.3.2         v0.20.0`, the second name tells about the first one.
+    let text_of = |word: Word| header.slice(word.start, word.end);
+    let has_same_second_word = |index: usize| {
+        let mut others = (0..evidence.len()).filter(|other| evidence[*other] == Evidence::SameName);
+        others.any(|other| text_of(words[other + 1]) == text_of(words[index]))
+    };
     let has_tight_columns = words
         .windows(2)
         .zip(&evidence)
@@ -105,7 +111,10 @@ fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> (Vec<
             && match evidence[index - 1] {
                 Evidence::SameName => true,
                 Evidence::Separate => false,
-                Evidence::Unknown => !has_tight_columns || header.char_at(word.start).is_some_and(char::is_lowercase),
+                Evidence::Unknown => {
+                    let is_lowercase = header.char_at(word.start).is_some_and(char::is_lowercase);
+                    !has_tight_columns || is_lowercase || has_same_second_word(index)
+                }
             };
         match names.last_mut() {
             Some(last) if is_same_name => last.end = word.end,

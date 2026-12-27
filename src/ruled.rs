@@ -15,7 +15,7 @@ const MAX_LINES_BEFORE_HEADER: usize = 4;
 const MAX_HEADER_LINES: usize = 3;
 /// The first rows are enough to find the columns of a long table.
 const SAMPLE_ROWS: usize = 5000;
-const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
+const VERTICAL_BORDERS: [char; 6] = ['|', '│', '┃', '║', '┆', '┊'];
 /// `psql` writes one of these next to the border when the value goes on in the next line.
 const CONTINUING_MARKS: [char; 2] = ['+', '↵'];
 /// The line under the header of `dpkg -l`: `+++-======-=======-=====`.

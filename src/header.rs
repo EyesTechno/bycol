@@ -53,7 +53,7 @@ pub fn find_header(lines: &[Line]) -> usize {
 
 pub fn is_title(line: &Line) -> bool {
     let is_progress = PROGRESS_ENDS.iter().any(|end| line.text().trim_end().ends_with(end));
-    line.text().ends_with(':') || (is_progress && line.words().len() > 1 && !has_aligning_spaces(line))
+    line.text().ends_with(':') || (is_progress && !has_aligning_spaces(line))
 }
 
 /// True for lines such as `Tasks: 5 total` or `Disk /dev/sda: 100 GiB`, which `top` and `fdisk -l` print
@@ -61,6 +61,23 @@ pub fn is_title(line: &Line) -> bool {
 pub fn is_summary(section: &[Line]) -> bool {
     let header = find_header(section);
     section[header].text().contains(": ") && share_over_values(section, header) < MIN_SHARE_OVER_VALUES
+}
+
+/// True if the second line has the rest of some names, as `cilium endpoint list` prints `ENFORCEMENT` under
+/// `POLICY (ingress)`: only words in capitals, each one where a name starts, and none under the first name.
+pub fn has_rest_of_names(lines: &[&Line]) -> bool {
+    let [header, second, third, ..] = lines else { return false };
+    let names = join_words(&header.words());
+    let words = second.words();
+    let is_over_names = words.iter().all(|word| names.iter().skip(1).any(|name| name.start == word.start));
+    let is_in_capitals = second.text().chars().all(|c| c.is_uppercase() || c == ' ');
+    let has_first_value = third.words().first().is_some_and(|word| word.start == names[0].start);
+    // The same word in another row is a value, such as `READY`.
+    let is_value = |word: &Word| {
+        let text = second.slice(word.start, word.end);
+        lines[2..].iter().any(|row| row.slice(word.start, word.end) == text)
+    };
+    !words.is_empty() && is_over_names && is_in_capitals && has_first_value && !words.iter().any(is_value)
 }
 
 /// `chronyc sources` has a line from side to side under its names. One under a title is as long as the title.
