@@ -4,7 +4,7 @@ use crate::cells::{count_aligned_words, split_rows};
 use crate::even::{has_only_numeric_rows, is_collapsed, split_evenly, EvenTable};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
-use crate::ruled::{is_rule, split_bordered, split_tabbed, underlined_columns};
+use crate::ruled::{find_bordered_header, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns};
 use crate::text::{read_lines, Line, Measure, Word};
 
 /// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
@@ -168,8 +168,8 @@ fn read_first_section<'a>(sections: &[&'a [Line]]) -> Tables<'a> {
         return found;
     };
     let (title, table) = section.split_at(find_header(section));
-    // `vmstat 1` prints its title again from time to time.
-    let is_title = |line: &Line| title.iter().any(|other| other.text() == line.text());
+    // `vmstat 1` prints its title again from time to time. A table with borders repeats its lines, too.
+    let is_title = |line: &Line| !is_border_rule(line) && title.iter().any(|other| other.text() == line.text());
     let header = &table[0];
     let mut parts = split_at_headers(table, header).into_iter();
     let mut lines: Vec<&Line> = parts.next().into_iter().flatten().filter(|line| !is_title(line)).collect();
@@ -214,6 +214,9 @@ fn has_same_words(line: &Line, other: &Line) -> bool {
 /// The first line, unless one of the next ones looks more like a header: it has no digits, its
 /// words are over the values below it, and the first line is short or has digits, as titles do.
 fn find_header(lines: &[Line]) -> usize {
+    if let Some(header) = find_bordered_header(lines) {
+        return header;
+    }
     let is_title = names_groups(&lines[0]) || lines[0].text().ends_with(':');
     if is_title && lines.len() > 1 {
         return 1;
