@@ -25,8 +25,9 @@ const KNOWN_NAMES: [&str; 9] = [
 /// `Mounted on`, `Monté sur`, `Sys. de fichiers`: these are always between or after the other words of a name.
 const JOINING_WORDS: [&str; 8] = ["on", "de", "sur", "auf", "en", "su", "di", "em"];
 /// These are never the second word of a name. The dates of some languages move the values of
-/// `ps` on macOS, and one long number is enough when there is a single row.
-const OWN_COLUMN_NAMES: [&str; 4] = ["COMMAND", "CMD", "TTY", "START"];
+/// `ps` on macOS, and one long number is enough when there is a single row. `Send-Q Local Address:Port` of `ss`
+/// is over `0            0.0.0.0:5076`.
+const OWN_COLUMN_NAMES: [&str; 6] = ["COMMAND", "CMD", "TTY", "START", "Local", "Peer"];
 /// The last columns of `lsof`, where `NODE NAME` is not one name.
 const LSOF_NAMES: [&str; 3] = ["SIZE/OFF", "NODE", "NAME"];
 

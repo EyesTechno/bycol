@@ -732,6 +732,34 @@ ESTAB  0       0       10.0.0.5:443         10.0.0.7:40112
 }
 
 #[test]
+fn the_last_names_of_ss_are_two_without_a_space_between_them() {
+    let ss = "\
+State  Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess
+LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*
+LISTEN 20     512        127.0.0.1:18080      0.0.0.0:*    users:((\"load\",pid=2800,fd=156))
+";
+    let found = output(ss, &["local", "peer", "process", "--csv"]);
+    let expected = "\
+Local Address:Port,Peer Address:Port,Process
+127.0.0.53%lo:53,0.0.0.0:*,
+127.0.0.1:18080,0.0.0.0:*,\"users:((\"\"load\"\",pid=2800,fd=156))\"
+";
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn the_queue_and_the_address_of_ss_are_not_one_column() {
+    let ss = "\
+State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+UNCONN 0      0            0.0.0.0:5076       0.0.0.0:*
+UNCONN 0      0                  *:5076             *:*
+CLOSED sockets are not here
+";
+    let (found, _) = output_with_warning(ss, &["send-q", "local address:port", "--csv"]);
+    assert!(found.starts_with("Send-Q,Local Address:Port\n0,0.0.0.0:5076\n0,*:5076\n"), "{found}");
+}
+
+#[test]
 fn the_names_can_be_in_the_second_line_of_the_header() {
     let iostat = "\
               disk0       cpu    load average
