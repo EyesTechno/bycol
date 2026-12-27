@@ -9,6 +9,9 @@ use crate::text::{Line, Word};
 
 /// The last column of `ps`: its values have any number of words.
 const FREE_TEXT_NAMES: [&str; 2] = ["COMMAND", "CMD"];
+/// `lsof` ends its rows with a name such as `*:8011 (LISTEN)`.
+const LSOF_LAST_NAME: &str = "NAME";
+const LSOF_SIZE: &str = "SIZE/OFF";
 /// With two columns, `my file` can be one value.
 const MIN_COLUMNS: usize = 3;
 const ALIGNING_SPACES: &str = "  ";
@@ -52,12 +55,16 @@ impl<'a> EvenTable<'a> {
 }
 
 fn has_a_word_for_each_name(header: &Line, names: &[Word], rows: &[&Line]) -> bool {
-    let last_name = names.last().map(|name| header.slice(name.start, name.end));
-    let has_free_text = last_name.is_some_and(|name| FREE_TEXT_NAMES.contains(&name));
+    let has_free_text = names.last().is_some_and(|name| is_free_text(header, *name));
     rows.iter().all(|line| {
         let count = line.words().len();
         count == names.len() || (has_free_text && count > names.len())
     })
+}
+
+fn is_free_text(header: &Line, last_name: Word) -> bool {
+    let name = header.slice(last_name.start, last_name.end);
+    FREE_TEXT_NAMES.contains(&name) || (name == LSOF_LAST_NAME && header.text().contains(LSOF_SIZE))
 }
 
 pub fn has_only_numeric_rows(lines: &[&Line]) -> bool {
@@ -84,8 +91,12 @@ fn has_only_numbers(line: &Line, count: usize) -> bool {
 /// False if a word is under the name of another column and not under its own.
 fn is_under_names(line: &Line, names: &[Word]) -> bool {
     let words = line.words();
+    let is_under = |word: &Word, names: &[Word]| names.iter().any(|name| word.overlaps(*name));
     let mut pairs = words.iter().zip(names);
-    pairs.all(|(word, name)| word.overlaps(*name) || !names.iter().any(|other| word.overlaps(*other)))
+    let has_own_places = pairs.all(|(word, name)| word.overlaps(*name) || !is_under(word, names));
+    // In `Sun Dec 27 03:26:03 2026`, the first word has no name over it, and the last one shows that they are one value.
+    let mut free_text = words.iter().skip(names.len());
+    has_own_places && !free_text.any(|word| is_under(word, &names[..names.len() - 1]))
 }
 
 /// One word for each column, and the rest of the line for the last one.

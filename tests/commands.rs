@@ -230,6 +230,31 @@ fn a_command_after_the_time_is_its_own_column() {
 }
 
 #[test]
+fn a_few_sockets_have_their_values_apart() {
+    // The values are one position to the left of their names.
+    let lsof = "\
+COMMAND  PID     USER FD   TYPE   DEVICE SIZE/OFF NODE NAME
+python3 1197      ana 3u  IPv4 27534066      0t0  TCP *:8011 (LISTEN)
+python3 1200      ana 3u  IPv6 27533108      0t0  TCP localhost:8012 (LISTEN)
+";
+    let sockets = output(lsof, &["type", "device", "node", "name", "--csv", "--no-header"]);
+    assert_eq!(sockets, "IPv4,27534066,TCP,*:8011 (LISTEN)\nIPv6,27533108,TCP,localhost:8012 (LISTEN)\n");
+}
+
+#[test]
+fn a_date_of_several_words_is_one_value() {
+    let ps = "\
+USER       PID                  STARTED CMD
+root         1 Sun Dec 27 03:26:03 2026 /sbin/init splash
+ana       1154 Sun Dec  6 13:27:20 2026 vim
+";
+    assert_eq!(
+        output(ps, &["started", "cmd", "--csv", "--no-header"]),
+        "Sun Dec 27 03:26:03 2026,/sbin/init splash\nSun Dec  6 13:27:20 2026,vim\n"
+    );
+}
+
+#[test]
 fn tables_with_borders_are_read() {
     assert_eq!(output(PSQL, &["name", "city", "--csv"]), "name,city\nAna Núñez,Vigo\nLeo,\n");
 }
