@@ -16,8 +16,10 @@ const OLD_TASK_MARK: &str = "\\_ ";
 /// A few rows can be out of place because of a long value.
 const MIN_SHARE_UNDER_NAMES: f64 = 0.9;
 
+/// Without any space, as in `Address:PortProcess`, they are two names too: a word is only cut there.
 pub fn is_wide_gap(left: Word, right: Word) -> bool {
-    right.start - left.end >= SEPARATING_GAP
+    let gap = right.start - left.end;
+    gap == 0 || gap >= SEPARATING_GAP
 }
 
 /// The names of the header, if some have several words and the rows show that the columns have two spaces

@@ -11,6 +11,9 @@ const ESCAPE: char = '\u{1b}';
 const BELL: char = '\u{7}';
 /// Ceph and Podman write these after a space: `9.1 GiB`. A lone `B` is not here: it can be a value.
 const SPACED_UNITS: [&str; 12] = ["kB", "KB", "MB", "GB", "TB", "PB", "KiB", "kiB", "MiB", "GiB", "TiB", "PiB"];
+/// `ss` writes its last two names without a space between them.
+const NAMES_TOGETHER: &str = "Address:PortProcess";
+const LAST_OF_THEM: &str = "Process";
 /// Fills the positions after the first one of a character that takes several.
 const FILLER: char = '\0';
 /// Characters that take two positions in a terminal: CJK, Hangul, full width forms and emoji.
@@ -143,6 +146,11 @@ impl<'a> Line<'a> {
                 }
                 _ => {}
             }
+        }
+        if self.text.ends_with(NAMES_TOGETHER) {
+            let start = self.len() - LAST_OF_THEM.len();
+            words.last_mut().expect("the line has text").end = start;
+            words.push(Word { start, end: self.len() });
         }
         words
     }
