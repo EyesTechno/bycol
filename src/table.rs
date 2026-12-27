@@ -5,7 +5,7 @@ use crate::even::{has_only_numeric_rows, is_collapsed, split_evenly, EvenTable};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
 use crate::ruled::{
-    find_bordered_header, find_marks, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns,
+    find_marks, find_ruled_header, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns,
     RuledTable,
 };
 use crate::text::{read_lines, Line, Measure, Word};
@@ -225,7 +225,7 @@ fn is_summary(section: &[Line]) -> bool {
 /// The first line, unless one of the next ones looks more like a header: it has no digits, its
 /// words are over the values below it, and the first line is short or has digits, as titles do.
 fn find_header(lines: &[Line]) -> usize {
-    if let Some(header) = find_bordered_header(lines) {
+    if let Some(header) = find_ruled_header(lines) {
         return header;
     }
     let is_title = names_groups(&lines[0]) || lines[0].text().ends_with(':');

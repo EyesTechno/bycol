@@ -16,6 +16,8 @@ const SAMPLE_ROWS: usize = 5000;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
 /// `psql` writes one of these next to the border when the value goes on in the next line.
 const CONTINUING_MARKS: [char; 2] = ['+', '↵'];
+/// The line under the header of `dpkg -l`: `+++-======-=======-=====`.
+const DPKG_UNDERLINE: &str = "+++-=";
 
 pub struct RuledTable<'a> {
     pub names: Vec<String>,
@@ -34,10 +36,13 @@ pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<RuledTable<'a>> {
     is_regular.then(|| RuledTable { names: to_strings(&names), rows, unread_lines: Vec::new() })
 }
 
-/// The header of a table with borders: the first line with a rule under it that has the same columns.
-pub fn find_bordered_header(lines: &[Line]) -> Option<usize> {
+/// The header of a table with borders, or of `dpkg -l`: the first line with a rule under it that has the same columns.
+pub fn find_ruled_header(lines: &[Line]) -> Option<usize> {
     let has_rule_below = |index: &usize| {
         let rule = &lines[index + 1];
+        if is_dpkg_underline(rule) {
+            return true;
+        }
         let columns = split_at_borders(&lines[*index]).map_or(1, |cells| cells.len());
         !is_border_rule(&lines[*index]) && is_border_rule(rule) && columns == count_rule_columns(rule)
     };
@@ -110,7 +115,12 @@ fn to_strings(cells: &[&str]) -> Vec<String> {
 pub fn is_border_rule(line: &Line) -> bool {
     let is_line = |c: char| matches!(c, '-' | '=' | ':' | ' ' | '+' | '|') || is_box_drawing(c);
     let has_dash = line.text().contains(['-', '=', '─', '━', '═']);
-    has_dash && line.text().chars().all(is_line) && line.text().contains(is_crossing)
+    has_dash && line.text().chars().all(is_line) && line.text().contains(is_crossing) && !is_dpkg_underline(line)
+}
+
+/// It has the names over it, as the ones of `pip list`, and no borders.
+fn is_dpkg_underline(line: &Line) -> bool {
+    line.text().starts_with(DPKG_UNDERLINE)
 }
 
 fn count_rule_columns(rule: &Line) -> usize {
@@ -143,10 +153,19 @@ pub fn is_rule(line: &Line) -> bool {
     line.len() >= MIN_RULE_LENGTH && line.text().chars().all(|c| matches!(c, '-' | '=' | '─'))
 }
 
-/// The dashes under each name of a header, as in `pip list`.
+/// The dashes under each name of a header, as in `pip list` and `dpkg -l`.
 pub fn find_marks(underline: &Line) -> Option<Vec<Word>> {
-    let is_underline = underline.text().chars().all(|c| matches!(c, '-' | '=' | ' '));
-    Some(underline.words()).filter(|marks| is_underline && marks.len() > 1)
+    if !is_dpkg_underline(underline) {
+        let is_underline = underline.text().chars().all(|c| matches!(c, '-' | '=' | ' '));
+        return Some(underline.words()).filter(|marks| is_underline && marks.len() > 1);
+    }
+    let to_mark = |start: &mut usize, mark: &str| {
+        let end = *start + mark.len();
+        let word = Word { start: *start, end };
+        *start = end + 1;
+        Some(word)
+    };
+    Some(underline.text().split('-').scan(0, to_mark).collect())
 }
 
 pub fn underlined_columns(header: &Line, marks: &[Word], rows: &[&Line]) -> Vec<Column> {
