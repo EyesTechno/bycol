@@ -68,6 +68,8 @@ struct Placed {
 
 impl<'a> Line<'a> {
     fn new(number: usize, source: &'a str, measure: Measure) -> Line<'a> {
+        // Windows programs can write a byte order mark, which nobody sees.
+        let source = source.trim_start_matches('\u{feff}');
         let text = source.trim_end();
         if text.is_ascii() && !text.contains('\t') {
             return Line { number, source, text: Cow::Borrowed(text), placed: None };

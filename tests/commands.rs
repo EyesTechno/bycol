@@ -760,6 +760,12 @@ CLOSED sockets are not here
 }
 
 #[test]
+fn a_byte_order_mark_is_not_part_of_the_first_name() {
+    let saved_by_powershell = "\u{feff}NAME     STATE\r\nUbuntu   Running\r\n";
+    assert_eq!(output(saved_by_powershell, &["name", "state", "--csv"]), "NAME,STATE\nUbuntu,Running\n");
+}
+
+#[test]
 fn rows_out_of_place_are_read_by_their_words_and_have_a_warning() {
     let route = "\
 Destination     Gateway         Genmask         Flags Metric Ref    Use Iface
