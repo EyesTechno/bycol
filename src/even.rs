@@ -41,8 +41,9 @@ pub fn split_evenly<'a>(lines: &[&'a Line]) -> Option<EvenTable<'a>> {
         return None;
     }
     // `2026-04-01 00:00` under `START TIME` has two words, and it is one value.
-    let row_words: Vec<Vec<Word>> = rows.iter().take(SAMPLE_ROWS).map(|row| row.words()).collect();
-    if spaced_names(&words, &row_words).is_some() {
+    let sample = &rows[..rows.len().min(SAMPLE_ROWS)];
+    let row_words: Vec<Vec<Word>> = sample.iter().map(|row| row.words()).collect();
+    if spaced_names(header, &words, sample, &row_words).is_some() {
         return None;
     }
     let is_certain = rows.iter().all(|line| is_under_names(line, &names));

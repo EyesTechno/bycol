@@ -3,9 +3,10 @@
 use crate::cells::{count_aligned_words, split_rows};
 use crate::even::{has_aligning_spaces, is_collapsed, split_evenly, EvenTable};
 use crate::header::{
-    find_header, has_digits, is_summary, is_title, names_groups, share_over_values, MAX_TITLE_LINES, SAMPLE_ROWS,
+    find_header, has_digits, has_rest_of_names, is_summary, is_title, names_groups, share_over_values, MAX_TITLE_LINES,
+    SAMPLE_ROWS,
 };
-use crate::layout::{find_layout, Layout};
+use crate::layout::{find_layout, Column, Layout};
 use crate::names::has_all_names;
 use crate::ruled::{
     find_underline, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns, RuledTable,
@@ -234,7 +235,11 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
         }
     }
     let header = lines[0];
-    let first_row = underline.as_ref().map_or(1, |(header_lines, _)| header_lines + 1);
+    let has_two_lines = underline.is_none() && has_rest_of_names(&lines);
+    let first_row = match &underline {
+        Some((header_lines, _)) => header_lines + 1,
+        None => 1 + usize::from(has_two_lines),
+    };
     // Some commands print the header again from time to time.
     let is_header = |line: &Line| lines[..first_row].iter().any(|top| top.text() == line.text());
     let is_row = |line: &&Line| !is_header(line) && !is_rule(line);
@@ -244,12 +249,15 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
         lines[first_row..].iter().copied().filter(is_row).partition(is_continuing);
     // Over dashes, names as long as their columns have one space between them also when nothing is lost.
     let is_aligned = underline.is_some() && rows.iter().any(|row| has_aligning_spaces(row));
-    let Layout { columns, is_clear } = match underline {
+    let Layout { mut columns, is_clear } = match underline {
         Some((header_lines, marks)) => {
             Layout { columns: underlined_columns(&lines[..header_lines], &marks, &rows), is_clear: true }
         }
         None => find_layout(header, &rows),
     };
+    if has_two_lines {
+        add_rest_of_names(&mut columns, lines[1]);
+    }
     let aligned_words = count_aligned_words(&columns, &rows);
     let mut cells = split_rows(&columns, &rows);
     if is_collapsed(&lines) && !is_aligned {
@@ -267,6 +275,14 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
         has_clear_columns: is_clear,
         continuing_lines: continuing.iter().map(|line| line.number).collect(),
         aligned_words,
+    }
+}
+
+fn add_rest_of_names(columns: &mut [Column], line: &Line) {
+    for word in line.words() {
+        if let Some(column) = columns.iter_mut().find(|column| column.header.start == word.start) {
+            column.name = format!("{} {}", column.name, line.slice(word.start, word.end));
+        }
     }
 }
 

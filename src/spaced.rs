@@ -1,7 +1,7 @@
 //! Tables with two spaces or more between their columns, as `docker` and `kubectl` write them. There, one
 //! space is always inside a name or a value.
 
-use crate::text::Word;
+use crate::text::{Line, Word};
 
 /// From this many spaces, two words never belong to the same name.
 const SEPARATING_GAP: usize = 2;
@@ -9,6 +9,10 @@ const SEPARATING_GAP: usize = 2;
 const MIN_COLUMNS: usize = 3;
 /// `Used Avail Use% Mounted on` is not one name.
 const MAX_NAME_WORDS: usize = 4;
+/// The last columns of `ps` and `w`, with one space before them.
+const OWN_COLUMN_NAMES: [&str; 4] = ["COMMAND", "CMD", "TTY", "WHAT"];
+/// `docker service ps` writes ` \_ web.1` for the tasks that `web.1` had before.
+const OLD_TASK_MARK: &str = "\\_ ";
 /// A few rows can be out of place because of a long value.
 const MIN_SHARE_UNDER_NAMES: f64 = 0.9;
 
@@ -19,17 +23,24 @@ pub fn is_wide_gap(left: Word, right: Word) -> bool {
 /// The names of the header, if some have several words and the rows show that the columns have two spaces
 /// between them. In `CURRENT STATE` over `Running 3 days`, the second word of both can start in the same
 /// place, so comparing the words is not enough.
-pub fn spaced_names(header: &[Word], rows: &[Vec<Word>]) -> Option<Vec<Word>> {
-    let names = join_words(header);
-    let has_long_name = names.iter().any(|name| count_words(header, *name) > MAX_NAME_WORDS);
-    if names.len() < MIN_COLUMNS || names.len() == header.len() || has_long_name {
+pub fn spaced_names(header: &Line, words: &[Word], rows: &[&Line], row_words: &[Vec<Word>]) -> Option<Vec<Word>> {
+    let names = join_words(words);
+    if names.len() < MIN_COLUMNS || names.len() == words.len() || rows.is_empty() {
         return None;
     }
-    if rows.is_empty() || rows.iter().any(|row| has_narrow_gap(row, &names)) {
+    let has_other_columns = names.iter().any(|name| joins_columns(header.slice(name.start, name.end)));
+    if has_other_columns || row_words.iter().any(|row| has_narrow_gap(row, &names)) {
         return None;
     }
-    let rows_under_names = rows.iter().filter(|row| starts_under_names(row, &names)).count();
+    let is_under_names = |(row, words): &(&&Line, &Vec<Word>)| starts_under_names(row, words, &names);
+    let rows_under_names = rows.iter().zip(row_words).filter(is_under_names).count();
     (rows_under_names as f64 >= rows.len() as f64 * MIN_SHARE_UNDER_NAMES).then_some(names)
+}
+
+/// True for `PCPU WHAT` in `w`, and for `Used Avail Use% Mounted on` in `df`.
+fn joins_columns(name: &str) -> bool {
+    let words: Vec<&str> = name.split(' ').collect();
+    words.len() > MAX_NAME_WORDS || words[1..].iter().any(|word| OWN_COLUMN_NAMES.contains(word))
 }
 
 /// Joins the words that have one space between them.
@@ -44,10 +55,6 @@ pub fn join_words(words: &[Word]) -> Vec<Word> {
     joined
 }
 
-fn count_words(header: &[Word], name: Word) -> usize {
-    header.iter().filter(|word| word.overlaps(name)).count()
-}
-
 /// True if a value starts under its name and has only one space before it. The longest value of a column
 /// shows this when the columns have one space between them.
 fn has_narrow_gap(row: &[Word], names: &[Word]) -> bool {
@@ -58,7 +65,13 @@ fn has_narrow_gap(row: &[Word], names: &[Word]) -> bool {
 
 /// False for `loaded active running` under `LOAD   ACTIVE SUB`: with one space between columns, the values
 /// are joined and are under several names.
-fn starts_under_names(row: &[Word], names: &[Word]) -> bool {
-    let values = join_words(row);
-    names.iter().all(|name| values.iter().filter(|value| value.overlaps(*name)).all(|value| value.start == name.start))
+fn starts_under_names(row: &Line, words: &[Word], names: &[Word]) -> bool {
+    let values = join_words(words);
+    let starts_under = |value: &Word, name: &Word| {
+        let is_old_task = row.slice(value.start, value.end).starts_with(OLD_TASK_MARK);
+        value.start == name.start || (is_old_task && value.start == name.start + 1)
+    };
+    let is_under =
+        |name: &Word| values.iter().filter(|value| value.overlaps(*name)).all(|value| starts_under(value, name));
+    names.iter().all(is_under)
 }

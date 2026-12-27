@@ -216,6 +216,14 @@ redis.1,Running,Running 5 hours
 redis.6,Running,Running 29 seconds
 ";
     assert_eq!(columns, expected);
+    let old_tasks = "\
+ID             NAME          NODE      DESIRED STATE   CURRENT STATE            ERROR
+k2x9v0nr1hcg   web.1         node-1    Running         Running 2 minutes ago
+a8f3l2m4n5b6    \\_ web.1     node-1    Shutdown        Failed 3 minutes ago     \"task: non-zero exit (1)\"
+p0o9i8u7y6t5    \\_ web.1     node-2    Shutdown        Shutdown 4 minutes ago
+";
+    let columns = output(old_tasks, &["name", "current state", "-w", "error~exit", "--csv", "--no-header"]);
+    assert_eq!(columns, "\\_ web.1,Failed 3 minutes ago\n");
     let history = "\
 IMAGE          CREATED       CREATED BY                            SIZE      COMMENT
 3e23a5875458   8 days ago    /bin/sh -c #(nop) ENV LC_ALL=C.UTF-8  0B
@@ -244,6 +252,11 @@ Filesystem      Size  Used Avail Use% Mounted on
 /dev/sda1       1.2T  1.1T 1023M 100% /
 ";
     assert_eq!(output(full_disk, &["used", "use%", "mounted on", "--csv", "--no-header"]), "1.1T,100%,/\n");
+    let sessions = "\
+USER       TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT
+ana        pts/0    10.0.0.3         09:12    1.00s  0.05s  0.01s w
+";
+    assert_eq!(output(sessions, &["what", "-w", "user=ana"]), "w\n");
     let jobs = "\
 JOB               STATE OWNER      AGE
 nightly-backup-01 READY mary       3d
@@ -272,6 +285,7 @@ fn what_a_command_says_before_its_table_is_skipped() {
     let table = "NETWORK         NAME  UI   SQL\n10.0.0.0/24           yes  yes\n";
     let read = "NETWORK,NAME,UI,SQL\n10.0.0.0/24,,yes,yes\n";
     assert_eq!(output(&format!("Retrieving cluster allowlist...\n{table}"), &["--csv"]), read);
+    assert_eq!(output(&format!("Loading...\n{table}"), &["--csv"]), read);
     assert_eq!(output(&format!("Looking for networks...\nThese are yours:\n\n{table}"), &["--csv"]), read);
 }
 
@@ -451,6 +465,46 @@ fn the_names_are_over_the_line_and_not_in_a_title() {
 +----------+----------+----------+
 ";
     assert_eq!(output(instances, &["--csv"]), "Id,Name,State\ni-0a1,web,running\ni-0a2,db main,stopped\n");
+}
+
+#[test]
+fn borders_can_be_dotted_or_double() {
+    let dotted = "\
+╭──────────────────────────╮
+┊ Node   ┊ Port ┊ State    ┊
+╞══════════════════════════╡
+┊ north  ┊ 7001 ┊ UpToDate ┊
+┊ south  ┊      ┊ Diskless ┊
+╰──────────────────────────╯
+";
+    assert_eq!(output(dotted, &["--csv"]), "Node,Port,State\nnorth,7001,UpToDate\nsouth,,Diskless\n");
+    let double = "╔══════╦══════╗\n║ Name ║ Size ║\n╠══════╬══════╣\n║ web  ║ 12M  ║\n╚══════╩══════╝\n";
+    assert_eq!(output(double, &["--csv"]), "Name,Size\nweb,12M\n");
+}
+
+#[test]
+fn a_name_can_go_on_in_the_line_below() {
+    let endpoints = "\
+ENDPOINT   POLICY (ingress)   POLICY (egress)   IDENTITY   STATUS
+           ENFORCEMENT        ENFORCEMENT
+232        Enabled            Disabled          16530      ready
+726        Disabled           Disabled          1          ready
+";
+    let read = "ENDPOINT,POLICY (egress) ENFORCEMENT\n232,Disabled\n726,Disabled\n";
+    assert_eq!(output(endpoints, &["endpoint", "policy (egress)", "--csv"]), read);
+    let first_without_name = "NAME   STATE   OWNER\n       READY   ANA\nweb    READY   JOHN\n";
+    assert_eq!(output(first_without_name, &["state", "owner", "--csv", "--no-header"]), "READY,ANA\nREADY,JOHN\n");
+}
+
+#[test]
+fn a_name_of_two_words_tells_about_another_with_the_same_second_word() {
+    let charts = "\
+NAME         CHART VERSION APP VERSION DESCRIPTION
+stable/web   1.3.2         v0.20.0     A web server
+stable/db    0.4.1         v1.2.10     A database
+";
+    let read = "CHART VERSION,APP VERSION\n1.3.2,v0.20.0\n0.4.1,v1.2.10\n";
+    assert_eq!(output(charts, &["chart version", "app version", "--csv"]), read);
 }
 
 #[test]
