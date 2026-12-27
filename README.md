@@ -105,6 +105,7 @@ The mistakes that are left are mostly in tables that someone edited by hand, or 
 - Read what `ss -i` writes under each socket. It leaves those lines out, and says how many.
 - Tables without a header whose values do not line up, such as `ping`.
 - Compare a number without a unit with a size: `rss>1G` is an error in `ps`, because its numbers can be bytes or kilobytes.
+- Read well the outputs whose names or rows do not show where a column ends: `nvidia-smi`, `/proc/partitions` and `rados bench` get wrong columns, the `+` of `who -aH` goes with the line, and in old versions of `ss` the process, which has no name, goes in `Peer Address`. There is no warning for these. `--list` shows the columns that it sees.
 - Guess a value that the command has cut. If the command can give you exact data, with `docker --format`, `kubectl -o` or `--json`, that is safer in a script that deletes things.
 
 ## Development
