@@ -20,11 +20,11 @@ const ALIGNING_SPACES: &str = "  ";
 pub struct EvenTable<'a> {
     pub names: Vec<String>,
     pub rows: Vec<Row<'a>>,
-    /// False if only the number of words says that each one is a value.
-    pub is_certain: bool,
+    /// The numbers of the lines where only the number of words says that each one is a value.
+    pub doubtful_lines: Vec<usize>,
 }
 
-/// Reads the table if each word is a value: all are numbers, each one is under its name, or the table
+/// Reads the table if each word is a value: all are numbers, some rows have each one under its name, or the table
 /// was pasted without the spaces that aligned it.
 pub fn split_evenly<'a>(lines: &[&'a Line]) -> Option<EvenTable<'a>> {
     let header = lines[0];
@@ -34,7 +34,7 @@ pub fn split_evenly<'a>(lines: &[&'a Line]) -> Option<EvenTable<'a>> {
     }
     let words = header.words();
     if rows.iter().all(|line| has_only_numbers(line, words.len())) {
-        return Some(EvenTable::new(header, &words, &rows, true));
+        return Some(EvenTable::new(header, &words, &rows, Vec::new()));
     }
     let names = fixed_names(header);
     if names.len() < MIN_COLUMNS || !has_a_word_for_each_name(header, &names, &rows) {
@@ -46,17 +46,25 @@ pub fn split_evenly<'a>(lines: &[&'a Line]) -> Option<EvenTable<'a>> {
     if spaced_names(header, &words, sample, &row_words).is_some() {
         return None;
     }
-    let is_certain = rows.iter().all(|line| is_under_names(line, &names));
-    (is_certain || is_collapsed(lines)).then(|| EvenTable::new(header, &names, &rows, is_certain))
+    let moved: Vec<usize> = rows.iter().filter(|line| !is_under_names(line, &names)).map(|line| line.number).collect();
+    if moved.is_empty() {
+        return Some(EvenTable::new(header, &names, &rows, moved));
+    }
+    if is_collapsed(lines) {
+        return Some(EvenTable::new(header, &names, &rows, rows.iter().map(|line| line.number).collect()));
+    }
+    // In a table with free text, the words that are left over can be of any column.
+    let has_free_text = rows.iter().any(|line| line.words().len() > names.len());
+    (!has_free_text && moved.len() < rows.len()).then(|| EvenTable::new(header, &names, &rows, moved))
 }
 
 impl<'a> EvenTable<'a> {
-    fn new(header: &Line, columns: &[Word], rows: &[&'a Line], is_certain: bool) -> EvenTable<'a> {
+    fn new(header: &Line, columns: &[Word], rows: &[&'a Line], doubtful_lines: Vec<usize>) -> EvenTable<'a> {
         let to_row = |line: &&'a Line| Row { line: line.number, cells: cut_words(line, columns.len()) };
         EvenTable {
             names: columns.iter().map(|name| header.slice(name.start, name.end).to_string()).collect(),
             rows: rows.iter().map(to_row).collect(),
-            is_certain,
+            doubtful_lines,
         }
     }
 }

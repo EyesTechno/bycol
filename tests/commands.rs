@@ -760,6 +760,25 @@ CLOSED sockets are not here
 }
 
 #[test]
+fn rows_out_of_place_are_read_by_their_words_and_have_a_warning() {
+    let route = "\
+Destination     Gateway         Genmask         Flags Metric Ref    Use Iface
+0.0.*.*         10.64.*.*       0.0.*.*         UG    0      0        0 pppoe-wan
+10.64.*.*       0.0.*.*         255.255.*.* UH    0      0        0 pppoe-wan
+192.168.*.*     0.0.*.*         255.255.*.*   U     0      0        0 br-lan
+";
+    let (found, warning) = output_with_warning(route, &["genmask", "flags", "use", "iface", "--csv"]);
+    let expected = "\
+Genmask,Flags,Use,Iface
+0.0.*.*,UG,0,pppoe-wan
+255.255.*.*,UH,0,pppoe-wan
+255.255.*.*,U,0,br-lan
+";
+    assert_eq!(found, expected);
+    assert_eq!(warning, "bycol: check line 3, 4 of the input: it does not line up with the header\n");
+}
+
+#[test]
 fn the_type_and_the_name_of_ceph_are_one_column() {
     let osd_tree = "\
 ID  CLASS  WEIGHT   TYPE NAME       STATUS  REWEIGHT  PRI-AFF
