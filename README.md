@@ -64,7 +64,7 @@ docker images | bycol size repository | sort -h   # the smallest first, under th
 - **Output:** aligned, `--tsv`, `--csv` or `--json`.
 - **Without a header:** with `--headless`, the columns are numbers: `ls -l | bycol --headless 5 9 -w '5>1000000'`. A name with spaces is one value, unless all the names have a space in the same place: `--list` shows it.
 
-It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`), tabs, titles before the header (`netstat`), headers of two lines (`iostat` on macOS), rows cut in two lines (old versions of `df`), and several tables with the same columns (`kubectl get all`).
+It also reads tables with borders (`psql`, `mysql`, Markdown), underlined headers (`pip list`, PowerShell), tabs, titles before the header (`netstat`, `nodetool status`), headers of two lines (`iostat` on macOS), rows cut in two lines (old versions of `df`), and several tables with the same columns (`kubectl get all`).
 
 ## When it is not sure, it says so
 

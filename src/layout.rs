@@ -10,7 +10,9 @@ const MIN_ROWS_TO_MOVE: usize = 10;
 /// Some headers are written as a comment: `# Time  UID  PID`.
 const COMMENT_MARK: &str = "#";
 /// Names whose words are often over separate values, or over none.
-const KNOWN_NAMES: [&str; 7] = [
+const KNOWN_NAMES: [&str; 9] = [
+    "Last sample",
+    "Freq Skew",
     "Local Address",
     "Foreign Address",
     "Local Address:Port",
