@@ -11,6 +11,8 @@ use crate::text::{Line, Word};
 const MIN_RULE_LENGTH: usize = 10;
 /// `aws` writes a line, a title and another line before the header.
 const MAX_LINES_BEFORE_HEADER: usize = 4;
+/// The lines that the names can take over their dashes.
+const MAX_HEADER_LINES: usize = 3;
 /// The first rows are enough to find the columns of a long table.
 const SAMPLE_ROWS: usize = 5000;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
@@ -40,7 +42,9 @@ pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<RuledTable<'a>> {
 pub fn find_ruled_header(lines: &[Line]) -> Option<usize> {
     let has_rule_below = |index: &usize| {
         let rule = &lines[index + 1];
-        if is_dpkg_underline(rule) {
+        let next_lines: Vec<&Line> = lines[*index..].iter().take(MAX_HEADER_LINES + 1).collect();
+        let has_long_header = find_underline(&next_lines).is_some_and(|(header_lines, _)| header_lines > 1);
+        if is_dpkg_underline(rule) || has_long_header {
             return true;
         }
         let columns = split_at_borders(&lines[*index]).map_or(1, |cells| cells.len());
@@ -154,7 +158,7 @@ pub fn is_rule(line: &Line) -> bool {
 }
 
 /// The dashes under each name of a header, as in `pip list` and `dpkg -l`.
-pub fn find_marks(underline: &Line) -> Option<Vec<Word>> {
+fn find_marks(underline: &Line) -> Option<Vec<Word>> {
     if !is_dpkg_underline(underline) {
         let is_underline = underline.text().chars().all(|c| matches!(c, '-' | '=' | ' '));
         return Some(underline.words()).filter(|marks| is_underline && marks.len() > 1);
@@ -168,7 +172,39 @@ pub fn find_marks(underline: &Line) -> Option<Vec<Word>> {
     Some(underline.text().split('-').scan(0, to_mark).collect())
 }
 
-pub fn underlined_columns(header: &Line, marks: &[Word], rows: &[&Line]) -> Vec<Column> {
+/// The lines over the dashes and the marks of these, if there are dashes. PowerShell writes a long name in
+/// two lines: the first one has all the names, and the next ones only the rest of some.
+pub fn find_underline(lines: &[&Line]) -> Option<(usize, Vec<Word>)> {
+    let is_over = |mark: &Word, line: &Line| line.words().iter().any(|word| word.overlaps(*mark));
+    for (index, line) in lines.iter().enumerate().take(MAX_HEADER_LINES + 1).skip(1) {
+        let Some(marks) = find_marks(line) else { continue };
+        let has_all_names = marks.iter().all(|mark| is_over(mark, lines[0]));
+        let is_rest_of_names = |line: &&Line| {
+            let has_only_names = line.words().iter().all(|word| marks.iter().any(|mark| mark.overlaps(*word)));
+            has_only_names && !marks.iter().all(|mark| is_over(mark, line))
+        };
+        let is_header = index == 1 || (has_all_names && lines[1..index].iter().all(is_rest_of_names));
+        return is_header.then_some((index, marks));
+    }
+    None
+}
+
+/// The name between two positions of the lines of the header.
+fn join_name(header: &[&Line], mark: Word, start: usize, end: usize) -> String {
+    let mut name = String::new();
+    for line in header {
+        let part = line.slice(start, end);
+        // `DependentServi` and `ces`: a word that is longer than its column is cut.
+        let is_cut = name.chars().count() == mark.end - mark.start && part.starts_with(char::is_lowercase);
+        if !name.is_empty() && !part.is_empty() && !is_cut {
+            name.push(' ');
+        }
+        name.push_str(part);
+    }
+    name
+}
+
+pub fn underlined_columns(header: &[&Line], marks: &[Word], rows: &[&Line]) -> Vec<Column> {
     let mut starts = vec![0];
     starts.extend(marks.windows(2).map(|pair| find_start(pair[0], pair[1], rows)));
     (0..marks.len())
@@ -176,7 +212,7 @@ pub fn underlined_columns(header: &Line, marks: &[Word], rows: &[&Line]) -> Vec<
             let next_mark = marks.get(index + 1).map_or(usize::MAX, |next| next.start);
             let name_start = if index == 0 { 0 } else { marks[index].start };
             Column {
-                name: header.slice(name_start, next_mark).to_string(),
+                name: join_name(header, marks[index], name_start, next_mark),
                 header: marks[index],
                 align: Align::Left,
                 start: starts[index],
