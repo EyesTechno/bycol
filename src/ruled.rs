@@ -1,6 +1,8 @@
 //! Tables that say where their columns are: with borders, as psql, MySQL and Markdown, with tabs,
 //! or with dashes under the header.
 
+use std::mem;
+
 use crate::layout::{Align, Column};
 use crate::table::Row;
 use crate::text::Line;
@@ -10,6 +12,8 @@ const MIN_RULE_LENGTH: usize = 10;
 /// `aws` writes a line, a title and another line before the header.
 const MAX_LINES_BEFORE_HEADER: usize = 4;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
+/// `psql` writes one of these next to the border when the value goes on in the next line.
+const CONTINUING_MARKS: [char; 2] = ['+', '↵'];
 
 pub struct RuledTable<'a> {
     pub names: Vec<String>,
@@ -45,15 +49,35 @@ pub fn split_bordered<'a>(lines: &[&'a Line]) -> Option<RuledTable<'a>> {
     let mut lines = lines.iter().filter(|line| !is_border_rule(line) && line.text().contains(VERTICAL_BORDERS));
     let names = split_at_borders(lines.next()?)?;
     let mut table = RuledTable { names: to_strings(&names), rows: Vec::new(), unread_lines: Vec::new() };
+    let mut is_continuing = false;
     for line in lines {
+        let is_rest_of_row = mem::replace(&mut is_continuing, continues_below(line, rule));
+        if is_rest_of_row {
+            table.unread_lines.push(line.number);
+            continue;
+        }
         let cells = split_at_borders(line).filter(|cells| cells.len() == names.len());
         match cells.or_else(|| split_under_rule(line, rule)).filter(|cells| cells.len() == names.len()) {
-            Some(cells) if cells != names => table.rows.push(Row { line: line.number, cells }),
+            Some(cells) if cells != names => {
+                let cells = if is_continuing { remove_continuing_marks(&cells) } else { cells };
+                table.rows.push(Row { line: line.number, cells });
+            }
             Some(_) => {}
             None => table.unread_lines.push(line.number),
         }
     }
     Some(table)
+}
+
+/// True for ` 6 | two   +| Vigo`. There is always a space between the last letter of a value and the border.
+fn continues_below(line: &Line, rule: &Line) -> bool {
+    let mut cells = line.text().split(VERTICAL_BORDERS);
+    let last = cells.next_back().unwrap_or_default();
+    cells.any(|cell| cell.ends_with(CONTINUING_MARKS)) || (last.ends_with(CONTINUING_MARKS) && line.len() == rule.len())
+}
+
+fn remove_continuing_marks<'a>(cells: &[&'a str]) -> Vec<&'a str> {
+    cells.iter().map(|cell| cell.strip_suffix(CONTINUING_MARKS).map_or(*cell, str::trim_end)).collect()
 }
 
 /// The cells of a row with a `|` inside a value: only the ones under the crossings of the rule are borders.
