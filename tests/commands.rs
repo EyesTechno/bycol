@@ -202,6 +202,57 @@ ssd    16 GiB  15 GiB  1.0 GiB   1.0 GiB       6.25
 }
 
 #[test]
+fn a_value_with_a_space_under_the_one_of_its_name_is_not_cut() {
+    // `Running 5 hours` and `/bin/sh -c` have their first space where `CURRENT STATE` and `CREATED BY` have it.
+    let tasks = "\
+NAME       IMAGE        NODE      DESIRED STATE  CURRENT STATE
+redis.1    redis:7.4.1  manager1  Running        Running 5 hours
+redis.6    redis:7.4.1  manager1  Running        Running 29 seconds
+";
+    let columns = output(tasks, &["name", "desired state", "current state", "--csv"]);
+    let expected = "\
+NAME,DESIRED STATE,CURRENT STATE
+redis.1,Running,Running 5 hours
+redis.6,Running,Running 29 seconds
+";
+    assert_eq!(columns, expected);
+    let history = "\
+IMAGE          CREATED       CREATED BY                            SIZE      COMMENT
+3e23a5875458   8 days ago    /bin/sh -c #(nop) ENV LC_ALL=C.UTF-8  0B
+8578938dd170   8 days ago    /bin/sh -c dpkg-reconfigure locales   1.245MB
+";
+    let columns = output(history, &["image", "created by", "-w", "size>1MB", "--csv", "--no-header"]);
+    assert_eq!(columns, "8578938dd170,/bin/sh -c dpkg-reconfigure locales\n");
+}
+
+#[test]
+fn a_date_in_a_single_row_is_under_the_whole_name() {
+    let windows = "ID     START TIME            END TIME\ne5f6   2026-04-01 00:00:00   2026-04-07 12:30:00\n";
+    assert_eq!(output(windows, &["end time"]), "2026-04-07 12:30:00\n");
+}
+
+#[test]
+fn names_with_one_space_between_their_columns_are_apart() {
+    let units = "\
+UNIT           LOAD   ACTIVE SUB     DESCRIPTION
+cron.service   loaded active running Regular background program processing daemon
+dbus.service   loaded active running D-Bus System Message Bus
+";
+    assert_eq!(output(units, &["active", "sub", "--csv", "--no-header"]), "active,running\nactive,running\n");
+    let full_disk = "\
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda1       1.2T  1.1T 1023M 100% /
+";
+    assert_eq!(output(full_disk, &["used", "use%", "mounted on", "--csv", "--no-header"]), "1.1T,100%,/\n");
+    let jobs = "\
+JOB               STATE OWNER      AGE
+nightly-backup-01 READY mary       3d
+web               READY john       2h
+";
+    assert_eq!(output(jobs, &["state", "owner", "--csv", "--no-header"]), "READY,mary\nREADY,john\n");
+}
+
+#[test]
 fn a_table_of_numbers_has_a_column_for_each_word() {
     let vmstat = "\
 procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----
