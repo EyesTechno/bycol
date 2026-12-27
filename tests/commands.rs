@@ -434,6 +434,16 @@ SUB    = The low-level unit activation state, values depend on unit type.
 }
 
 #[test]
+fn links_and_style_codes_are_not_text() {
+    let services = "\
+\u{1b}[1mNAME   STATE\u{1b}(B\u{1b}[m
+\u{1b}]8;;https://example.org/web\u{1b}\\web\u{1b}]8;;\u{1b}\\    up
+\u{1b}]8;;https://example.org/db\u{7}db\u{1b}]8;;\u{7}     down
+";
+    assert_eq!(output(services, &["name", "state", "--csv"]), "NAME,STATE\nweb,up\ndb,down\n");
+}
+
+#[test]
 fn tabs_between_columns_are_read() {
     assert_eq!(
         output("id\tfull name\tcity\n1\tAna\t\n2\tLeo Paz\tVigo\n", &["full", "city", "--csv"]),
