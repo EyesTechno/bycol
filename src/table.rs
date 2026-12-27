@@ -165,8 +165,9 @@ fn read_sections_with<'a>(wanted: &[&str], sections: &[&'a [Line]]) -> Tables<'a
 /// Reads the first table, and the ones after it with the same header, as `free -s 1` prints them.
 fn read_first_section<'a>(sections: &[&'a [Line]]) -> Tables<'a> {
     let mut found = Tables { tables: Vec::new(), unread_lines: Vec::new() };
+    let first_table = sections.iter().position(|section| section.len() > 1 && !is_summary(section));
     // A single line followed by a blank one is a title, unless there is nothing else.
-    let first = sections.iter().position(|section| section.len() > 1).unwrap_or(0);
+    let first = first_table.or_else(|| sections.iter().position(|section| section.len() > 1)).unwrap_or(0);
     let Some(section) = sections.get(first) else {
         return found;
     };
@@ -212,6 +213,13 @@ fn split_at_headers<'a, 'b>(lines: &'a [Line<'b>], header: &Line) -> Vec<&'a [Li
 
 fn has_same_words(line: &Line, other: &Line) -> bool {
     line.text().split_whitespace().eq(other.text().split_whitespace())
+}
+
+/// True for lines such as `Tasks: 5 total` or `Disk /dev/sda: 100 GiB`, which `top` and `fdisk -l` print
+/// before the table. `iostat` has a name like that too, `avg-cpu:`, but its values are under their names.
+fn is_summary(section: &[Line]) -> bool {
+    let header = find_header(section);
+    section[header].text().contains(": ") && share_over_values(section, header) < MIN_SHARE_OVER_VALUES
 }
 
 /// The first line, unless one of the next ones looks more like a header: it has no digits, its

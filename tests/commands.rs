@@ -224,6 +224,49 @@ fn a_title_ends_the_table_before_it() {
 }
 
 #[test]
+fn a_summary_before_the_table_is_not_its_header() {
+    let top = "
+top - 03:26:03 up 10 days,  1:02,  1 user,  load average: 0.10, 0.20, 0.30
+Tasks:   5 total,   1 running,   4 sleeping,   0 stopped,   0 zombie
+%Cpu(s):  0.0 us,  3.1 sy,  0.0 ni, 96.9 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :   7934.7 total,   1000.2 free,   2000.4 used,   5000.1 buff/cache
+
+    PID USER      PR  NI  %CPU  %MEM     TIME+ COMMAND
+      1 root      20   0   0.0   0.0   0:00.02 init
+     42 ana       20   0   6.2   0.1   0:00.10 top -b
+";
+    assert_eq!(output(top, &["1", "8", "--csv", "--no-header"]), "1,init\n42,top -b\n");
+    let fdisk = "
+Disk /dev/sda: 100 GiB, 107374182400 bytes, 209715200 sectors
+Units: sectors of 1 * 512 = 512 bytes
+Disklabel type: gpt
+
+Device       Start       End   Sectors  Size Type
+/dev/sda1     2048   1050623   1048576  512M EFI System
+/dev/sda2  1050624 209713151 208662528 99.5G Linux filesystem
+";
+    assert_eq!(
+        output(fdisk, &["1", "6", "--csv", "--no-header"]),
+        "/dev/sda1,EFI System\n/dev/sda2,Linux filesystem\n"
+    );
+}
+
+#[test]
+fn a_header_that_starts_like_a_summary_is_read() {
+    let iostat = "
+Linux 6.10 (host)   12/27/26   (8 CPU)
+
+avg-cpu:  %user   %nice %system %iowait  %steal   %idle
+           0.35    0.00    0.36    0.01    0.00   99.28
+
+Device             tps    kB_read/s
+vda               3.05        15.36
+";
+    let (user, _) = output_with_warning(iostat, &["2", "7", "--csv", "--no-header"]);
+    assert_eq!(user, "0.35,99.28\n");
+}
+
+#[test]
 fn a_command_after_the_time_is_its_own_column() {
     let ps = "  PID       TIME COMMAND\n    1   15:23.64 /sbin/launchd\n   42    0:04.90 /usr/libexec/milod -x\n";
     assert_eq!(output(ps, &["command"]), "/sbin/launchd\n/usr/libexec/milod -x\n");
