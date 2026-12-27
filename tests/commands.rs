@@ -760,6 +760,25 @@ CLOSED sockets are not here
 }
 
 #[test]
+fn the_type_and_the_name_of_ceph_are_one_column() {
+    let osd_tree = "\
+ID  CLASS  WEIGHT   TYPE NAME       STATUS  REWEIGHT  PRI-AFF
+-1         3.05255  root default
+-3         3.05255      host qa200
+ 0    ssd  0.21790          osd.0       up   1.00000  1.00000
+ 1    ssd  0.21790          osd.1       up   1.00000  1.00000
+";
+    let expected = "\
+WEIGHT,TYPE NAME,REWEIGHT
+3.05255,root default,
+3.05255,host qa200,
+0.21790,osd.0,1.00000
+0.21790,osd.1,1.00000
+";
+    assert_eq!(output(osd_tree, &["weight", "type name", "reweight", "--csv"]), expected);
+}
+
+#[test]
 fn the_names_can_be_in_the_second_line_of_the_header() {
     let iostat = "\
               disk0       cpu    load average
