@@ -81,8 +81,11 @@ pub fn has_only_numeric_rows(lines: &[&Line]) -> bool {
 /// Some pages and chats turn every run of spaces into one, and nothing lines up any more.
 pub fn is_collapsed(lines: &[&Line]) -> bool {
     let header = lines[0];
-    let is_aligned = header.has_tabs() || header.text().trim().contains(ALIGNING_SPACES);
-    !is_aligned && header.words().len() >= MIN_COLUMNS && lines.len() > 1
+    !has_aligning_spaces(header) && header.words().len() >= MIN_COLUMNS && lines.len() > 1
+}
+
+pub fn has_aligning_spaces(line: &Line) -> bool {
+    line.has_tabs() || line.text().trim().contains(ALIGNING_SPACES)
 }
 
 fn has_only_numbers(line: &Line, count: usize) -> bool {

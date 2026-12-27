@@ -432,6 +432,46 @@ fn dashes_only_under_the_names_are_not_a_row() {
 }
 
 #[test]
+fn a_header_over_dashes_can_have_two_lines() {
+    let pings = "
+   Destination: server
+
+Ping Source           Address                   Latency BufferSize Status
+                                                   (ms)        (B)
+---- ------           -------                   ------- ---------- ------
+   1 LAPTOP           10.0.0.44                      24         32 Success
+   2 LAPTOP           *                               *          * TimedOut
+";
+    let columns = output(pings, &["latency", "buffersize", "status", "--csv"]);
+    assert_eq!(columns, "Latency (ms),BufferSize (B),Status\n24,32,Success\n*,*,TimedOut\n");
+    let services = "
+Name    Status StartType DependentServi
+                         ces
+----    ------ --------- --------------
+audio  Running Automatic {}
+backup Stopped    Manual {network, sto…
+";
+    assert_eq!(
+        output(services, &["name", "dependentservices", "--csv", "--no-header"]),
+        "audio,{}\nbackup,\"{network, sto…\"\n"
+    );
+}
+
+#[test]
+fn names_as_long_as_their_dashes_are_not_reported() {
+    let shares = "\
+AddressPrefix ReceivedBytes SentBytes
+------------- ------------- ---------
+10.0.2.0/24        78173301         0
+10.0.4.0/24               0       512
+";
+    assert_eq!(output(shares, &["sentbytes", "-w", "receivedbytes=0"]), "512\n");
+    let pasted = "Name Status Start\n---- ------ -----\nbackup Stopped Manual\n";
+    let (_, warning) = output_with_warning(pasted, &["name"]);
+    assert_eq!(warning, "bycol: check line 3 of the input: it does not line up with the header\n");
+}
+
+#[test]
 fn a_long_value_can_start_before_the_dashes() {
     let files = "\
 Mode                 LastWriteTime         Length Name
