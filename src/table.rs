@@ -1,27 +1,21 @@
 //! Turns the output of a command into tables.
 
 use crate::cells::{count_aligned_words, split_rows};
-use crate::even::{has_aligning_spaces, has_only_numeric_rows, is_collapsed, split_evenly, EvenTable};
+use crate::even::{has_aligning_spaces, is_collapsed, split_evenly, EvenTable};
+use crate::header::{
+    find_header, has_digits, is_summary, is_title, names_groups, share_over_values, MAX_TITLE_LINES, SAMPLE_ROWS,
+};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
 use crate::ruled::{
-    find_ruled_header, find_underline, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns,
-    RuledTable,
+    find_underline, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns, RuledTable,
 };
-use crate::text::{read_lines, Line, Measure, Word};
+use crate::text::{read_lines, Line, Measure};
 
-/// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
-const MAX_TITLE_LINES: usize = 3;
 /// `Active routing sockets`: a title between two tables is a sentence.
 const MIN_TITLE_WORDS: usize = 3;
-/// The share of the words of a header that must be over values to prefer it to the first line.
-const MIN_SHARE_OVER_VALUES: f64 = 0.75;
-/// `iostat` on macOS prints its header again after 20 rows.
-const SAMPLE_NUMBER_ROWS: usize = 10;
 /// Lines that are enough to choose how to count positions.
 const MEASURED_LINES: usize = 2000;
-/// Rows that are enough to tell a title from a header.
-const SAMPLE_ROWS: usize = 50;
 /// `systemctl` writes one of these before some units, out of the columns.
 const UNIT_MARKS: [char; 4] = ['●', '○', '×', '↻'];
 /// `LOAD   = Reflects whether…`, or `Legend: LOAD   → Reflects whether…`.
@@ -175,7 +169,8 @@ fn is_definition(line: &Line) -> bool {
 /// Reads the first table, and the ones after it with the same header, as `free -s 1` prints them.
 fn read_first_section<'a>(sections: &[&'a [Line]]) -> Tables<'a> {
     let mut found = Tables { tables: Vec::new(), unread_lines: Vec::new() };
-    let first_table = sections.iter().position(|section| section.len() > 1 && !is_summary(section));
+    let is_table = |section: &&[Line]| section.len() > 1 && !section.iter().all(is_title) && !is_summary(section);
+    let first_table = sections.iter().position(is_table);
     // A single line followed by a blank one is a title, unless there is nothing else.
     let first = first_table.or_else(|| sections.iter().position(|section| section.len() > 1)).unwrap_or(0);
     let Some(section) = sections.get(first) else {
@@ -183,10 +178,10 @@ fn read_first_section<'a>(sections: &[&'a [Line]]) -> Tables<'a> {
     };
     let (title, table) = section.split_at(find_header(section));
     // `vmstat 1` prints its title again from time to time. A table with borders repeats its lines, too.
-    let is_title = |line: &Line| !is_border_rule(line) && title.iter().any(|other| other.text() == line.text());
+    let is_repeated = |line: &Line| !is_border_rule(line) && title.iter().any(|other| other.text() == line.text());
     let header = &table[0];
     let mut parts = split_at_headers(table, header).into_iter();
-    let mut lines: Vec<&Line> = parts.next().into_iter().flatten().filter(|line| !is_title(line)).collect();
+    let mut lines: Vec<&Line> = parts.next().into_iter().flatten().filter(|line| !is_repeated(line)).collect();
     let mut other_tables = Vec::new();
     for part in parts.chain(sections[first + 1..].iter().flat_map(|section| split_at_headers(section, header))) {
         if part[0].text() == header.text() {
@@ -223,78 +218,6 @@ fn split_at_headers<'a, 'b>(lines: &'a [Line<'b>], header: &Line) -> Vec<&'a [Li
 
 fn has_same_words(line: &Line, other: &Line) -> bool {
     line.text().split_whitespace().eq(other.text().split_whitespace())
-}
-
-/// True for lines such as `Tasks: 5 total` or `Disk /dev/sda: 100 GiB`, which `top` and `fdisk -l` print
-/// before the table. `iostat` has a name like that too, `avg-cpu:`, but its values are under their names.
-fn is_summary(section: &[Line]) -> bool {
-    let header = find_header(section);
-    section[header].text().contains(": ") && share_over_values(section, header) < MIN_SHARE_OVER_VALUES
-}
-
-/// The first line, unless one of the next ones looks more like a header: it has no digits, its
-/// words are over the values below it, and the first line is short or has digits, as titles do.
-fn find_header(lines: &[Line]) -> usize {
-    if let Some(header) = find_ruled_header(lines) {
-        return header;
-    }
-    let is_title = names_groups(&lines[0]) || lines[0].text().ends_with(':');
-    if is_title && lines.len() > 1 {
-        return 1;
-    }
-    if let Some(header) = find_header_of_numbers(lines) {
-        return header;
-    }
-    let mut header = 0;
-    let mut best_share = share_over_values(lines, 0);
-    for index in 1..lines.len().min(MAX_TITLE_LINES + 1) {
-        let share = share_over_values(lines, index);
-        let follows_a_title = has_digits(&lines[header]) || lines[header].words().len() < lines[index].words().len();
-        let is_header = !has_digits(&lines[index]) && share >= MIN_SHARE_OVER_VALUES;
-        if is_header && follows_a_title && share > best_share {
-            header = index;
-            best_share = share;
-        }
-    }
-    header
-}
-
-/// `iostat` on macOS has a header of two lines, `disk0  cpu  load average` and `KB/t  tps  MB/s  us`:
-/// the names are in the one with as many words as numbers in each row.
-fn find_header_of_numbers(lines: &[Line]) -> Option<usize> {
-    let last = (MAX_TITLE_LINES + 1).min(lines.len());
-    let has_numbers_below = |index: &usize| {
-        let sample: Vec<&Line> = lines[*index..].iter().take(SAMPLE_NUMBER_ROWS).collect();
-        has_only_numeric_rows(&sample)
-    };
-    let header = (1..last).find(has_numbers_below)?;
-    let has_names = !lines[header].text().trim_start().starts_with(|c: char| c.is_ascii_digit());
-    (has_names && !has_numbers_below(&0)).then_some(header)
-}
-
-/// `procs -----memory---- ---swap--`: the header of `vmstat` is in the next line.
-fn names_groups(line: &Line) -> bool {
-    line.text()
-        .split_whitespace()
-        .any(|word| word.starts_with('-') && word.ends_with('-') && !word.trim_matches('-').is_empty())
-}
-
-fn has_digits(line: &Line) -> bool {
-    line.text().bytes().any(|byte| byte.is_ascii_digit())
-}
-
-/// The share of the words of a line that start or end where the values of the next lines do.
-fn share_over_values(lines: &[Line], index: usize) -> f64 {
-    let sample: Vec<Vec<Word>> = lines[index + 1..].iter().take(SAMPLE_ROWS).map(Line::words).collect();
-    let words = lines[index].words();
-    if sample.is_empty() || words.is_empty() {
-        return 0.0;
-    }
-    let is_over_value = |word: &&Word| {
-        let matches = sample.iter().filter(|row| row.iter().any(|v| v.start == word.start || v.end == word.end));
-        matches.count() * 2 >= sample.len()
-    };
-    words.iter().filter(is_over_value).count() as f64 / words.len() as f64
 }
 
 /// Reads a table that starts in the first line.

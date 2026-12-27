@@ -4,6 +4,7 @@ use std::process::ExitCode;
 mod cells;
 mod even;
 mod filter;
+mod header;
 mod headless;
 mod input;
 mod layout;

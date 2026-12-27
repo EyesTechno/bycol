@@ -33,7 +33,7 @@ pub fn spaced_names(header: &[Word], rows: &[Vec<Word>]) -> Option<Vec<Word>> {
 }
 
 /// Joins the words that have one space between them.
-fn join_words(words: &[Word]) -> Vec<Word> {
+pub fn join_words(words: &[Word]) -> Vec<Word> {
     let mut joined: Vec<Word> = Vec::new();
     for word in words {
         match joined.last_mut() {
