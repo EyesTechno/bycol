@@ -1,11 +1,10 @@
 //! Finds where each column starts and ends, from the header and from the rows under it.
 
+use crate::spaced::{is_wide_gap, spaced_names};
 use crate::text::{Line, Word};
 
-/// From this many spaces, two words of a header never belong to the same name.
-const SEPARATING_GAP: usize = 2;
 /// The first rows are enough to find the columns of a long table.
-const SAMPLE_ROWS: usize = 5000;
+pub const SAMPLE_ROWS: usize = 5000;
 /// With fewer rows than this, values that are not under their header can be a coincidence.
 const MIN_ROWS_TO_MOVE: usize = 10;
 /// Some headers are written as a comment: `# Time  UID  PID`.
@@ -91,6 +90,9 @@ fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> (Vec<
     if words.len() > 1 && header.slice(words[0].start, words[0].end) == COMMENT_MARK {
         words.remove(0);
     }
+    if let Some(names) = spaced_names(&words, row_words) {
+        return (names, true);
+    }
     let evidence: Vec<Evidence> =
         words.windows(2).map(|pair| compare_words(header, pair[0], pair[1], rows, row_words)).collect();
     let has_tight_columns = words
@@ -111,10 +113,6 @@ fn header_names(header: &Line, rows: &[&Line], row_words: &[Vec<Word>]) -> (Vec<
         }
     }
     (names, !evidence.contains(&Evidence::Unknown))
-}
-
-fn is_wide_gap(left: Word, right: Word) -> bool {
-    right.start - left.end >= SEPARATING_GAP
 }
 
 /// `CONTAINER ID` is one column and `%CPU %MEM` are two. Only the values below can tell.

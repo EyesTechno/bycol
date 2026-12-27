@@ -1,9 +1,10 @@
 //! Tables where every row has one word for each name of the header. Then the words tell the columns,
 //! also when the values do not line up.
 
-use crate::layout::fixed_names;
+use crate::layout::{fixed_names, SAMPLE_ROWS};
 use crate::number::is_in_number;
 use crate::ruled::is_rule;
+use crate::spaced::spaced_names;
 use crate::table::Row;
 use crate::text::{Line, Word};
 
@@ -37,6 +38,11 @@ pub fn split_evenly<'a>(lines: &[&'a Line]) -> Option<EvenTable<'a>> {
     }
     let names = fixed_names(header);
     if names.len() < MIN_COLUMNS || !has_a_word_for_each_name(header, &names, &rows) {
+        return None;
+    }
+    // `2026-04-01 00:00` under `START TIME` has two words, and it is one value.
+    let row_words: Vec<Vec<Word>> = rows.iter().take(SAMPLE_ROWS).map(|row| row.words()).collect();
+    if spaced_names(&words, &row_words).is_some() {
         return None;
     }
     let is_certain = rows.iter().all(|line| is_under_names(line, &names));
@@ -94,7 +100,8 @@ fn is_under_names(line: &Line, names: &[Word]) -> bool {
     let is_under = |word: &Word, names: &[Word]| names.iter().any(|name| word.overlaps(*name));
     let mut pairs = words.iter().zip(names);
     let has_own_places = pairs.all(|(word, name)| word.overlaps(*name) || !is_under(word, names));
-    // In `Sun Dec 27 03:26:03 2026`, the first word has no name over it, and the last one shows that they are one value.
+    // In `Sun Dec 27 03:26:03 2026`, the first word has no name over it, and the last one shows that they
+    // are one value.
     let mut free_text = words.iter().skip(names.len());
     has_own_places && !free_text.any(|word| is_under(word, &names[..names.len() - 1]))
 }

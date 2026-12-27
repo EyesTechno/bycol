@@ -13,6 +13,7 @@ mod options;
 mod output;
 mod pick;
 mod ruled;
+mod spaced;
 mod stream;
 mod table;
 mod text;
