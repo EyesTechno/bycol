@@ -30,6 +30,9 @@ const JOINING_WORDS: [&str; 8] = ["on", "de", "sur", "auf", "en", "su", "di", "e
 const OWN_COLUMN_NAMES: [&str; 6] = ["COMMAND", "CMD", "TTY", "START", "Local", "Peer"];
 /// The last columns of `lsof`, where `NODE NAME` is not one name.
 const LSOF_NAMES: [&str; 3] = ["SIZE/OFF", "NODE", "NAME"];
+/// `ceph osd tree` writes `    host node-1` in this column. In `lsblk -o TYPE,NAME` they are two.
+const CEPH_NAME: &str = "TYPE NAME";
+const ONLY_IN_CEPH: &str = "REWEIGHT";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -161,7 +164,8 @@ fn is_known_name(header: &Line, left: Word, right: Word) -> bool {
     // `CPU %` and `MEM USAGE / LIMIT`: a symbol alone is not a name.
     let is_symbol = |word: Word| header.slice(word.start, word.end).chars().all(|c| c.is_ascii_punctuation());
     let is_joining = |word: Word| JOINING_WORDS.contains(&header.slice(word.start, word.end));
-    let is_known = KNOWN_NAMES.contains(&header.slice(left.start, right.end));
+    let name = header.slice(left.start, right.end);
+    let is_known = KNOWN_NAMES.contains(&name) || (name == CEPH_NAME && header.text().contains(ONLY_IN_CEPH));
     is_known || [left, right].into_iter().any(|word| is_symbol(word) || is_joining(word))
 }
 
