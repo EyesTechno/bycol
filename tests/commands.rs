@@ -287,6 +287,21 @@ fn the_names_are_over_the_line_and_not_in_a_title() {
 }
 
 #[test]
+fn a_border_inside_a_value_does_not_lose_its_row() {
+    let psql = " id | shell  | city\n----+--------+------\n  1 | a | b  | Vigo\n  2 | sort   |\n(2 rows)\n";
+    assert_eq!(output(psql, &["shell", "city", "--csv"]), "shell,city\na | b,Vigo\nsort,\n");
+    let mysql = "+----+-------+\n| id | shell |\n+----+-------+\n|  1 | a|b   |\n|  2 | sort  |\n+----+-------+\n";
+    assert_eq!(output(mysql, &["shell", "-w", "id<3"]), "a|b\nsort\n");
+}
+
+#[test]
+fn a_row_with_its_borders_in_other_places_is_reported() {
+    let (names, warning) = output_with_warning("| id | name |\n|----|------|\n| 1 | a | b |\n| 2 | c |\n", &["name"]);
+    assert_eq!(names, "c\n");
+    assert_eq!(warning, "bycol: a line that is not a row of the table was not read\n");
+}
+
+#[test]
 fn an_underlined_header_is_read() {
     let pip_list = "Package    Version\n---------- -------\npip        25.3\nsetuptools 80.9.0\n";
     assert_eq!(output(pip_list, &["version", "-w", "package=pip"]), "25.3\n");

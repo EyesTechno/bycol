@@ -4,7 +4,9 @@ use crate::cells::{count_aligned_words, split_rows};
 use crate::even::{has_only_numeric_rows, is_collapsed, split_evenly, EvenTable};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
-use crate::ruled::{find_bordered_header, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns};
+use crate::ruled::{
+    find_bordered_header, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns, RuledTable,
+};
 use crate::text::{read_lines, Line, Measure, Word};
 
 /// Some commands print a title before the header, such as `route`, `w` and `vmstat`.
@@ -30,7 +32,7 @@ pub struct Table<'a> {
     pub rows: Vec<Row<'a>>,
     pub doubtful_lines: Vec<usize>,
     has_clear_columns: bool,
-    /// Lines with more about the row before them.
+    /// Lines that are not rows, such as the ones with more about the row before them.
     continuing_lines: Vec<usize>,
     /// Tells which way of counting positions the table was written with.
     aligned_words: usize,
@@ -279,8 +281,8 @@ fn share_over_values(lines: &[Line], index: usize) -> f64 {
 /// Reads a table that starts in the first line.
 fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
     let split = split_bordered(&lines).or_else(|| split_tabbed(&lines));
-    if let Some((names, rows)) = split {
-        return Table::new(names, rows, true);
+    if let Some(RuledTable { names, rows, unread_lines }) = split {
+        return Table { continuing_lines: unread_lines, ..Table::new(names, rows, true) };
     }
     if let Some(EvenTable { names, rows, is_certain }) = split_evenly(&lines) {
         let doubtful_lines = if is_certain { Vec::new() } else { rows.iter().map(|row| row.line).collect() };
