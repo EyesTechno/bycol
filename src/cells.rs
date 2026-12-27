@@ -11,6 +11,8 @@ const SEVERAL_WORDS_COST: f64 = 2.0;
 /// Two spaces or more inside a value, when the other rows have none there: they are two values.
 const WIDE_GAP_COST: f64 = 2.0;
 const WIDE_GAP: &str = "  ";
+/// `Dec`, as `ps` and `ls` write it.
+const MONTH_LENGTH: usize = 3;
 /// Each position between a value and the place where it should be, up to a limit.
 const DISTANCE_COST: f64 = 0.2;
 const MAX_DISTANCE: usize = 8;
@@ -81,9 +83,19 @@ fn joins_values(usage: &[Usage], values: &[&str]) -> bool {
     let has_strange_gap = |(index, value): (usize, &&str)| {
         let is_strange =
             if index == last { follows_empty_values } else { has_empty_value || usage[index].wide_gaps < USUAL_SHARE };
-        is_strange && value.contains(WIDE_GAP)
+        is_strange && has_gap_between_values(value)
     };
     values.iter().enumerate().any(has_strange_gap)
+}
+
+/// False for `Sun Dec  6`: a day of one digit takes the same positions as one of two.
+fn has_gap_between_values(text: &str) -> bool {
+    text.match_indices(WIDE_GAP).any(|(position, gap)| {
+        let month = text[..position].rsplit(' ').next().unwrap_or_default();
+        let day = text[position + gap.len()..].split(' ').next().unwrap_or_default();
+        let is_month = month.chars().count() == MONTH_LENGTH && month.starts_with(char::is_uppercase);
+        !(is_month && day.len() == 1 && day.starts_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 /// Old versions of `df` write a long name alone, and the rest of its row in the next line.
