@@ -5,7 +5,8 @@ use crate::even::{has_only_numeric_rows, is_collapsed, split_evenly, EvenTable};
 use crate::layout::{find_layout, Layout};
 use crate::names::has_all_names;
 use crate::ruled::{
-    find_bordered_header, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns, RuledTable,
+    find_bordered_header, find_marks, is_border_rule, is_rule, split_bordered, split_tabbed, underlined_columns,
+    RuledTable,
 };
 use crate::text::{read_lines, Line, Measure, Word};
 
@@ -284,13 +285,15 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
     if let Some(RuledTable { names, rows, unread_lines }) = split {
         return Table { continuing_lines: unread_lines, ..Table::new(names, rows, true) };
     }
-    if let Some(EvenTable { names, rows, is_certain }) = split_evenly(&lines) {
-        let doubtful_lines = if is_certain { Vec::new() } else { rows.iter().map(|row| row.line).collect() };
-        return Table { doubtful_lines, ..Table::new(names, rows, true) };
+    let marks = lines.get(1).and_then(|line| find_marks(line));
+    if marks.is_none() {
+        if let Some(EvenTable { names, rows, is_certain }) = split_evenly(&lines) {
+            let doubtful_lines = if is_certain { Vec::new() } else { rows.iter().map(|row| row.line).collect() };
+            return Table { doubtful_lines, ..Table::new(names, rows, true) };
+        }
     }
     let header = lines[0];
-    let underlined = lines.get(1).and_then(|line| underlined_columns(header, line));
-    let first_row = if underlined.is_some() { 2 } else { 1 };
+    let first_row = if marks.is_some() { 2 } else { 1 };
     // Some commands print the header again from time to time.
     let is_header = |line: &Line| lines[..first_row].iter().any(|top| top.text() == line.text());
     let is_row = |line: &&Line| !is_header(line) && !is_rule(line);
@@ -298,8 +301,8 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
     let is_continuing = |line: &&Line| line.starts_with_tab() && !header.has_tabs();
     let (continuing, rows): (Vec<&Line>, Vec<&Line>) =
         lines[first_row..].iter().copied().filter(is_row).partition(is_continuing);
-    let Layout { columns, is_clear } = match underlined {
-        Some(columns) => Layout { columns, is_clear: true },
+    let Layout { columns, is_clear } = match marks {
+        Some(marks) => Layout { columns: underlined_columns(header, &marks, &rows), is_clear: true },
         None => find_layout(header, &rows),
     };
     let aligned_words = count_aligned_words(&columns, &rows);

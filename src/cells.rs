@@ -88,14 +88,23 @@ fn joins_values(usage: &[Usage], values: &[&str]) -> bool {
     values.iter().enumerate().any(has_strange_gap)
 }
 
-/// False for `Sun Dec  6`: a day of one digit takes the same positions as one of two.
+/// False for `Sun Dec  6` and `3/12/2026   9:01`: a number of one digit takes the same positions as one of two.
 fn has_gap_between_values(text: &str) -> bool {
     text.match_indices(WIDE_GAP).any(|(position, gap)| {
-        let month = text[..position].rsplit(' ').next().unwrap_or_default();
-        let day = text[position + gap.len()..].split(' ').next().unwrap_or_default();
-        let is_month = month.chars().count() == MONTH_LENGTH && month.starts_with(char::is_uppercase);
-        !(is_month && day.len() == 1 && day.starts_with(|c: char| c.is_ascii_digit()))
+        let before = text[..position].split_whitespace().next_back().unwrap_or_default();
+        let after = text[position + gap.len()..].split_whitespace().next().unwrap_or_default();
+        let is_month = before.chars().count() == MONTH_LENGTH && before.starts_with(char::is_uppercase);
+        let is_day = after.len() == 1 && has_digits_between(after, ' ', 1);
+        let is_date = ['/', '-', '.'].iter().any(|mark| has_digits_between(before, *mark, 3));
+        let is_time = has_digits_between(after, ':', 2) || has_digits_between(after, ':', 3);
+        !(is_month && is_day || is_date && is_time)
     })
+}
+
+/// True for `9:01` with two parts and `:` between them.
+fn has_digits_between(text: &str, mark: char, parts: usize) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    text.split(mark).count() == parts && text.split(mark).all(is_number)
 }
 
 /// Old versions of `df` write a long name alone, and the rest of its row in the next line.
