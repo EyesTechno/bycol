@@ -336,6 +336,18 @@ LastRx,Last sample
 }
 
 #[test]
+fn a_name_over_values_that_are_only_under_one_of_its_words_is_whole() {
+    let sources = "\
+Name/IP Address            NP  NR  Span  Frequency  Freq Skew  Offset  Std Dev
+==============================================================================
+time.example.com           25  15   32m     -0.007      0.142   -878us   106us
+ntp.example.org            26  16   35m     -0.132      0.283  -1169us   256us
+";
+    let read = "Freq Skew,Offset\n0.142,-878us\n0.283,-1169us\n";
+    assert_eq!(output(sources, &["freq skew", "offset", "--csv"]), read);
+}
+
+#[test]
 fn a_file_of_ls_is_not_a_title() {
     let files =
         "-rw-r--r--  1 ana   120 notes.txt\n-rw-r--r--  1 ana   340 draft.txt\n-rw-r--r--  1 ana  1204 letter.txt\n";
