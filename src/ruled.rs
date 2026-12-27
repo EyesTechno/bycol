@@ -11,16 +11,21 @@ const MIN_RULE_LENGTH: usize = 10;
 const MAX_LINES_BEFORE_HEADER: usize = 4;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
 
-type NamesAndRows<'a> = (Vec<String>, Vec<Row<'a>>);
+pub struct RuledTable<'a> {
+    pub names: Vec<String>,
+    pub rows: Vec<Row<'a>>,
+    /// Lines with borders in other places.
+    pub unread_lines: Vec<usize>,
+}
 
 /// A table with one tab between columns. Tabs used to align the columns leave empty names, and
 /// those tables are read by position.
-pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
+pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<RuledTable<'a>> {
     let names = lines[0].tabbed_cells()?;
     let to_row = |line: &&'a Line| Some(Row { line: line.number, cells: line.tabbed_cells()? });
     let rows: Vec<Row> = lines[1..].iter().map(to_row).collect::<Option<_>>()?;
     let is_regular = names.iter().all(|name| !name.is_empty()) && rows.iter().all(|row| row.cells.len() == names.len());
-    is_regular.then(|| (to_strings(&names), rows))
+    is_regular.then(|| RuledTable { names: to_strings(&names), rows, unread_lines: Vec::new() })
 }
 
 /// The header of a table with borders: the first line with a rule under it that has the same columns.
@@ -34,17 +39,41 @@ pub fn find_bordered_header(lines: &[Line]) -> Option<usize> {
 }
 
 /// A table with vertical borders.
-pub fn split_bordered<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
-    let has_rule = lines.iter().take(3).any(|line| is_border_rule(line));
-    if !has_rule {
+pub fn split_bordered<'a>(lines: &[&'a Line]) -> Option<RuledTable<'a>> {
+    let rule = lines.iter().take(3).find(|line| is_border_rule(line))?;
+    // A line without borders is a note under the table, such as `(3 rows)`.
+    let mut lines = lines.iter().filter(|line| !is_border_rule(line) && line.text().contains(VERTICAL_BORDERS));
+    let names = split_at_borders(lines.next()?)?;
+    let mut table = RuledTable { names: to_strings(&names), rows: Vec::new(), unread_lines: Vec::new() };
+    for line in lines {
+        let cells = split_at_borders(line).filter(|cells| cells.len() == names.len());
+        match cells.or_else(|| split_under_rule(line, rule)).filter(|cells| cells.len() == names.len()) {
+            Some(cells) if cells != names => table.rows.push(Row { line: line.number, cells }),
+            Some(_) => {}
+            None => table.unread_lines.push(line.number),
+        }
+    }
+    Some(table)
+}
+
+/// The cells of a row with a `|` inside a value: only the ones under the crossings of the rule are borders.
+fn split_under_rule<'a>(line: &'a Line, rule: &Line) -> Option<Vec<&'a str>> {
+    let is_crossing_at = |position: &usize| rule.char_at(*position).is_some_and(is_crossing);
+    let borders: Vec<usize> = (0..rule.len()).filter(is_crossing_at).collect();
+    let is_border = |position: &usize| line.char_at(*position).is_some_and(|c| VERTICAL_BORDERS.contains(&c));
+    if !borders.iter().all(is_border) {
         return None;
     }
-    let to_row = |line: &&'a Line| Some(Row { line: line.number, cells: split_at_borders(line)? });
-    let mut rows = lines.iter().filter(|line| !is_border_rule(line)).filter_map(to_row);
-    let names = rows.next()?.cells;
-    // A line with other borders is a note under the table, such as `(3 rows)`.
-    let rows = rows.filter(|row| row.cells.len() == names.len() && row.cells != names).collect();
-    Some((to_strings(&names), rows))
+    let sides = [0, rule.len() - 1];
+    let mut start = usize::from(borders.first() == Some(&0));
+    let mut cells = Vec::new();
+    for border in borders.iter().filter(|border| !sides.contains(border)) {
+        cells.push(line.slice(start, *border));
+        start = border + 1;
+    }
+    let end = if borders.last() == Some(&sides[1]) { sides[1] } else { usize::MAX };
+    cells.push(line.slice(start, end));
+    Some(cells)
 }
 
 fn to_strings(cells: &[&str]) -> Vec<String> {
