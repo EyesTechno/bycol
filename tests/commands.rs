@@ -268,6 +268,79 @@ fn a_title_before_the_header_is_skipped() {
 }
 
 #[test]
+fn what_a_command_says_before_its_table_is_skipped() {
+    let table = "NETWORK         NAME  UI   SQL\n10.0.0.0/24           yes  yes\n";
+    let read = "NETWORK,NAME,UI,SQL\n10.0.0.0/24,,yes,yes\n";
+    assert_eq!(output(&format!("Retrieving cluster allowlist...\n{table}"), &["--csv"]), read);
+    assert_eq!(output(&format!("Looking for networks...\nThese are yours:\n\n{table}"), &["--csv"]), read);
+}
+
+#[test]
+fn the_header_can_have_four_lines_before_it() {
+    let nodetool = "\
+Datacenter: north
+=================
+Status=Up/Down
+|/ State=Normal/Leaving/Joining/Moving
+--  Address    Load       Owns (effective)  Rack
+UN  10.0.0.15  83.57 KiB  74.0%             rack1
+DN  10.0.0.16  84.74 KiB  67.1%             rack1
+";
+    let read = "Address,Load,Owns (effective)\n10.0.0.15,83.57 KiB,74.0%\n10.0.0.16,84.74 KiB,67.1%\n";
+    assert_eq!(output(nodetool, &["2", "3", "4", "--csv"]), read);
+}
+
+#[test]
+fn the_names_are_over_a_line_from_side_to_side() {
+    let chronyc = "\
+210 Number of sources = 2
+MS Name/IP address         Stratum Poll Reach LastRx Last sample
+===============================================================================
+^* time.example.com              2   6   377    34   +126us[ +182us] +/-   21ms
+^- ntp.example.org               3  10   377   412  -1048us[-1048us] +/-   29ms
+";
+    let read = "Name/IP address,LastRx\ntime.example.com,34\nntp.example.org,412\n";
+    assert_eq!(output(chronyc, &["2", "6", "--csv"]), read);
+}
+
+#[test]
+fn values_can_start_before_their_name() {
+    let chronyc = "\
+MS Name/IP address         Stratum Poll Reach LastRx Last sample
+===============================================================================
+^* time.example.com              2   6   377    34  -1126us[-1182us] +/-   21ms
+^- ntp.example.org               3  10   377   412  -1048us[-1048us] +/-   29ms
+^- ntp.example.net               2  10   377     9  +3483us[+3483us] +/-   18ms
+";
+    let read = "\
+LastRx,Last sample
+34,-1126us[-1182us] +/-   21ms
+412,-1048us[-1048us] +/-   29ms
+9,+3483us[+3483us] +/-   18ms
+";
+    assert_eq!(output(chronyc, &["lastrx", "last sample", "--csv"]), read);
+}
+
+#[test]
+fn a_file_of_ls_is_not_a_title() {
+    let files =
+        "-rw-r--r--  1 ana   120 notes.txt\n-rw-r--r--  1 ana   340 draft.txt\n-rw-r--r--  1 ana  1204 letter.txt\n";
+    assert_eq!(output(files, &["5", "--no-header"]), "draft.txt\nletter.txt\n");
+}
+
+#[test]
+fn a_row_with_more_words_than_the_header_is_not_the_header() {
+    let policies = "\
+POLICY         SOURCE   APPLIES TO  SUMMARY
+deny-all       local    all         deny when no rule decides
+local-policy   local    all         allow two and deny one
+other-policy   kit      box         allow three
+";
+    let read = "POLICY,APPLIES TO\ndeny-all,all\nlocal-policy,all\nother-policy,box\n";
+    assert_eq!(output(policies, &["1", "3", "--csv"]), read);
+}
+
+#[test]
 fn a_title_ends_the_table_before_it() {
     let sockets = "Active domain sockets\nProto RefCnt Type       Path\nunix  2      DGRAM      /run/log1\n";
     let output = run(&format!("{NETSTAT}{sockets}"), &["proto", "-w", "proto!=x"]);

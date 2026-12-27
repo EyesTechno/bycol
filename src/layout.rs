@@ -215,6 +215,11 @@ fn find_cut(previous: (Word, Align), next: (Word, Align), rows: &[&Line]) -> usi
     }
     let has_free_position = (previous.0.end..next.0.start)
         .any(|position| rows.iter().filter(|row| row.is_filled(position)).count() * 2 <= rows.len());
+    if !has_free_position {
+        if let Some(cut) = find_cut_under(previous.0, rows) {
+            return cut;
+        }
+    }
     // When most rows cross the space between the headers, all of them are moved to the right.
     let are_moved = !has_free_position && rows.len() >= MIN_ROWS_TO_MOVE;
     let to = if !are_moved { next.0.start } else { next.0.end };
@@ -225,6 +230,15 @@ fn find_cut(previous: (Word, Align), next: (Word, Align), rows: &[&Line]) -> usi
         _ => gaps.iter().max_by_key(|gap| gap.end - gap.start),
     };
     gap.map_or(next.0.start, |gap| gap.end)
+}
+
+/// The end of the last two spaces that all the rows have under a name, after some value. In `chronyc sources`,
+/// `LastRx Last sample` is over `135  -1048us`, and the second value starts before its name.
+fn find_cut_under(name: Word, rows: &[&Line]) -> Option<usize> {
+    let is_free = |position: usize| !rows.iter().any(|row| row.is_filled(position));
+    let cut = (name.start + 2..=name.end).rev().find(|end| is_free(end - 1) && is_free(end - 2))?;
+    let is_after_a_value = !(name.start..cut).all(is_free);
+    is_after_a_value.then_some(cut)
 }
 
 /// The runs of positions between two headers that fewest rows use.
