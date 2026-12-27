@@ -75,10 +75,7 @@ impl<'o> Stream<'o> {
         let new_unread_lines = tables.unread_lines.iter().filter(|line| **line > old_lines).count();
         if self.options.list {
             self.unread_lines += new_unread_lines;
-            let output = tables.tables.iter().map(list_columns).collect();
-            let doubtful = self.warn_of_lines(&tables, old_lines);
-            let warnings = doubtful.into_iter().chain(self.warn_of_unread_lines()).collect();
-            return Ok(Shown { output, warnings, is_complete: true });
+            return Ok(self.list(&tables, old_lines));
         }
         let picked = match pick(&tables.tables, self.options, old_lines) {
             Err(problem) if can_wait => {
@@ -88,12 +85,7 @@ impl<'o> Stream<'o> {
             picked => picked?,
         };
         self.unread_lines += new_unread_lines;
-        let mut warnings = Vec::from_iter(self.warn_of_lines(&tables, old_lines));
-        warnings.extend(self.warn_of_columns(&picked.uncompared));
-        warnings.extend(self.warn_of_change(&picked, old_lines));
-        if self.options.headless && !tables.are_clear() {
-            warnings.push(format!("with fewer than {ENOUGH_ROWS} rows the columns can be wrong. See them with --list"));
-        }
+        let mut warnings = self.warn_of_rows(&tables, &picked, old_lines);
         let mut output = self.write(&picked, old_lines)?;
         if batch.is_last {
             output.push_str(&self.writer.as_ref().map(Writer::finish).unwrap_or_default());
@@ -102,6 +94,24 @@ impl<'o> Stream<'o> {
             self.remember(&text, &picked, old_lines);
         }
         Ok(Shown { output, warnings, is_complete: batch.is_last })
+    }
+
+    /// What `--list` writes.
+    fn list(&self, tables: &Tables, old_lines: usize) -> Shown {
+        let output = tables.tables.iter().map(list_columns).collect();
+        let doubtful = self.warn_of_lines(tables, old_lines);
+        let warnings = doubtful.into_iter().chain(self.warn_of_unread_lines()).collect();
+        Shown { output, warnings, is_complete: true }
+    }
+
+    fn warn_of_rows(&mut self, tables: &Tables, picked: &Picked, old_lines: usize) -> Vec<String> {
+        let mut warnings = Vec::from_iter(self.warn_of_lines(tables, old_lines));
+        warnings.extend(self.warn_of_columns(&picked.uncompared));
+        warnings.extend(self.warn_of_change(picked, old_lines));
+        if self.options.headless && !tables.are_clear() {
+            warnings.push(format!("with fewer than {ENOUGH_ROWS} rows the columns can be wrong. See them with --list"));
+        }
+        warnings
     }
 
     fn write(&mut self, picked: &Picked, old_lines: usize) -> Result<String, String> {
