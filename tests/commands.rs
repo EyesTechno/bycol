@@ -295,6 +295,22 @@ fn a_border_inside_a_value_does_not_lose_its_row() {
 }
 
 #[test]
+fn a_value_of_several_lines_is_not_several_rows() {
+    let databases = "\
+   Name    | Owner | Access privileges
+-----------+-------+-------------------
+ shop      | ana   |
+ template0 | ana   | =c/ana           +
+           |       | ana=CTc/ana
+ c++       | leo   | leo=CTc/leo
+(3 rows)
+";
+    let (values, warning) = output_with_warning(databases, &["name", "access", "--csv", "--no-header"]);
+    assert_eq!(values, "shop,\ntemplate0,=c/ana\nc++,leo=CTc/leo\n");
+    assert_eq!(warning, "bycol: a line that is not a row of the table was not read\n");
+}
+
+#[test]
 fn a_row_with_its_borders_in_other_places_is_reported() {
     let (names, warning) = output_with_warning("| id | name |\n|----|------|\n| 1 | a | b |\n| 2 | c |\n", &["name"]);
     assert_eq!(names, "c\n");
