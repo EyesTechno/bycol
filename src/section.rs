@@ -47,8 +47,7 @@ fn read_separated<'a>(lines: &[&'a Line]) -> Option<Table<'a>> {
 /// A table whose rows have as many words as the header.
 fn read_even<'a>(lines: &[&'a Line]) -> Option<Table<'a>> {
     let table = split_evenly(lines)?;
-    let doubtful_lines = if table.is_certain { Vec::new() } else { table.rows.iter().map(|row| row.line).collect() };
-    Some(Table { doubtful_lines, ..Table::new(table.names, table.rows, true) })
+    Some(Table { doubtful_lines: table.doubtful_lines, ..Table::new(table.names, table.rows, true) })
 }
 
 /// A table with its values under the names.
