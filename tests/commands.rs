@@ -260,6 +260,33 @@ fn tables_with_borders_are_read() {
 }
 
 #[test]
+fn the_names_are_over_the_line_and_not_in_a_title() {
+    let functions = "\
+                    List of functions
+   Schema   |       Name       | Result data type | Type
+------------+------------------+------------------+------
+ pg_catalog | pg_column_size   | integer          | func
+ pg_catalog | pg_indexes_size  | bigint           | func
+";
+    let read = "Schema,Name,Result data type,Type\n\
+                pg_catalog,pg_column_size,integer,func\npg_catalog,pg_indexes_size,bigint,func\n";
+    assert_eq!(output(functions, &["--csv"]), read);
+    let users = "+----+------+\n| id | name |\n+----+------+\n|  7 | Ana  |\n+----+------+\n";
+    assert_eq!(output(users, &["--csv"]), "id,name\n7,Ana\n");
+    let instances = "\
+----------------------------------
+|        DescribeInstances       |
++----------+----------+----------+
+|    Id    |   Name   |  State   |
++----------+----------+----------+
+|  i-0a1   |  web     |  running |
+|  i-0a2   |  db main |  stopped |
++----------+----------+----------+
+";
+    assert_eq!(output(instances, &["--csv"]), "Id,Name,State\ni-0a1,web,running\ni-0a2,db main,stopped\n");
+}
+
+#[test]
 fn an_underlined_header_is_read() {
     let pip_list = "Package    Version\n---------- -------\npip        25.3\nsetuptools 80.9.0\n";
     assert_eq!(output(pip_list, &["version", "-w", "package=pip"]), "25.3\n");

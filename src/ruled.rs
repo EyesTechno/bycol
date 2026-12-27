@@ -7,6 +7,8 @@ use crate::text::Line;
 
 /// A line this short, such as `--`, can be a value.
 const MIN_RULE_LENGTH: usize = 10;
+/// `aws` writes a line, a title and another line before the header.
+const MAX_LINES_BEFORE_HEADER: usize = 4;
 const VERTICAL_BORDERS: [char; 3] = ['|', '│', '┃'];
 
 type NamesAndRows<'a> = (Vec<String>, Vec<Row<'a>>);
@@ -19,6 +21,16 @@ pub fn split_tabbed<'a>(lines: &[&'a Line]) -> Option<NamesAndRows<'a>> {
     let rows: Vec<Row> = lines[1..].iter().map(to_row).collect::<Option<_>>()?;
     let is_regular = names.iter().all(|name| !name.is_empty()) && rows.iter().all(|row| row.cells.len() == names.len());
     is_regular.then(|| (to_strings(&names), rows))
+}
+
+/// The header of a table with borders: the first line with a rule under it that has the same columns.
+pub fn find_bordered_header(lines: &[Line]) -> Option<usize> {
+    let has_rule_below = |index: &usize| {
+        let rule = &lines[index + 1];
+        let columns = split_at_borders(&lines[*index]).map_or(1, |cells| cells.len());
+        !is_border_rule(&lines[*index]) && is_border_rule(rule) && columns == count_rule_columns(rule)
+    };
+    (0..lines.len().saturating_sub(1).min(MAX_LINES_BEFORE_HEADER)).find(has_rule_below)
 }
 
 /// A table with vertical borders.
@@ -40,11 +52,18 @@ fn to_strings(cells: &[&str]) -> Vec<String> {
 }
 
 /// `+----+------+`, `|----|:----:|` or `────┼─────`: only lines, with at least one crossing.
-fn is_border_rule(line: &Line) -> bool {
+pub fn is_border_rule(line: &Line) -> bool {
     let is_line = |c: char| matches!(c, '-' | '=' | ':' | ' ' | '+' | '|') || is_box_drawing(c);
-    let is_crossing = |c: char| matches!(c, '+' | '|') || (is_box_drawing(c) && !matches!(c, '─' | '━' | '═'));
     let has_dash = line.text().contains(['-', '=', '─', '━', '═']);
     has_dash && line.text().chars().all(is_line) && line.text().contains(is_crossing)
+}
+
+fn count_rule_columns(rule: &Line) -> usize {
+    rule.text().trim().trim_matches(is_crossing).split(is_crossing).count()
+}
+
+fn is_crossing(c: char) -> bool {
+    matches!(c, '+' | '|') || (is_box_drawing(c) && !matches!(c, '─' | '━' | '═'))
 }
 
 fn is_box_drawing(c: char) -> bool {
