@@ -397,6 +397,21 @@ d-----,3/12/2026   9:01 AM,,My Documents
 }
 
 #[test]
+fn the_header_of_dpkg_is_under_its_legend() {
+    let packages = "\
+Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name           Version      Architecture Description
++++-==============-============-============-=================================
+ii  apt            3.0.3        arm64        commandline package manager
+rc  bash           5.2.37-2     arm64        GNU Bourne Again SHell
+";
+    assert_eq!(output(packages, &["name", "version", "-w", "1=rc", "--csv"]), "Name,Version\nbash,5.2.37-2\n");
+    assert_eq!(output(packages, &["4", "5"]).lines().last(), Some("arm64         GNU Bourne Again SHell"));
+}
+
+#[test]
 fn tabs_between_columns_are_read() {
     assert_eq!(
         output("id\tfull name\tcity\n1\tAna\t\n2\tLeo Paz\tVigo\n", &["full", "city", "--csv"]),
