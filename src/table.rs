@@ -22,6 +22,11 @@ const SAMPLE_NUMBER_ROWS: usize = 10;
 const MEASURED_LINES: usize = 2000;
 /// Rows that are enough to tell a title from a header.
 const SAMPLE_ROWS: usize = 50;
+/// `systemctl` writes one of these before some units, out of the columns.
+const UNIT_MARKS: [char; 4] = ['●', '○', '×', '↻'];
+/// `LOAD   = Reflects whether…`, or `Legend: LOAD   → Reflects whether…`.
+const DEFINING_WORDS: [&str; 2] = ["=", "→"];
+const MAX_WORDS_BEFORE_DEFINITION: usize = 2;
 
 pub struct Row<'a> {
     pub line: usize,
@@ -150,7 +155,7 @@ fn read_sections_with<'a>(wanted: &[&str], sections: &[&'a [Line]]) -> Tables<'a
         return found;
     }
     for section in sections {
-        match section.iter().position(|line| has_all_names(line, wanted)) {
+        match section.iter().position(|line| has_all_names(line, wanted) && !is_definition(line)) {
             Some(header) => {
                 let parts = split_at_headers(&section[header..], &section[header]);
                 found.tables.extend(parts.into_iter().map(|part| read_section(part.iter().collect())));
@@ -160,6 +165,11 @@ fn read_sections_with<'a>(wanted: &[&str], sections: &[&'a [Line]]) -> Tables<'a
         }
     }
     found
+}
+
+/// True for a line that explains a name of the table, under it.
+fn is_definition(line: &Line) -> bool {
+    line.text().split_whitespace().take(MAX_WORDS_BEFORE_DEFINITION + 1).any(|word| DEFINING_WORDS.contains(&word))
 }
 
 /// Reads the first table, and the ones after it with the same header, as `free -s 1` prints them.
@@ -318,6 +328,11 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
     if is_collapsed(&lines) {
         cells.doubtful_lines = rows.iter().map(|line| line.number).collect();
     }
+    if columns[0].header.start > 0 {
+        for row in &mut cells.rows {
+            row.cells[0] = remove_unit_mark(row.cells[0]);
+        }
+    }
     Table {
         names: columns.into_iter().map(|column| column.name).collect(),
         rows: cells.rows,
@@ -326,4 +341,9 @@ fn read_section<'a>(lines: Vec<&'a Line>) -> Table<'a> {
         continuing_lines: continuing.iter().map(|line| line.number).collect(),
         aligned_words,
     }
+}
+
+fn remove_unit_mark(value: &str) -> &str {
+    let name = value.strip_prefix(UNIT_MARKS).and_then(|rest| rest.strip_prefix(' '));
+    name.map_or(value, str::trim_start)
 }

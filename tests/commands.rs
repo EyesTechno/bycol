@@ -412,6 +412,28 @@ rc  bash           5.2.37-2     arm64        GNU Bourne Again SHell
 }
 
 #[test]
+fn the_mark_and_the_legend_of_systemctl_are_not_values() {
+    let units = "
+  UNIT                      LOAD   ACTIVE SUB     DESCRIPTION
+  cron.service              loaded active running Regular background program processing daemon
+● backup.service            loaded failed failed  Nightly backup
+  ssh.service               loaded active running OpenBSD Secure Shell server
+
+LOAD   = Reflects whether the unit definition was properly loaded.
+ACTIVE = The high-level unit activation state, i.e. generalization of SUB.
+SUB    = The low-level unit activation state, values depend on unit type.
+3 loaded units listed.
+";
+    let not_read = "bycol: 4 lines that are not rows of the table were not read\n".to_string();
+    let failed = output_with_warning(units, &["unit", "-w", "active=failed"]);
+    assert_eq!(failed, ("backup.service\n".to_string(), not_read.clone()));
+    let newer = units.replace("\nLOAD  ", "\nLegend: LOAD  ").replace("\nSUB ", "\n        SUB ");
+    let newer = newer.replace("\nACTIVE", "\n        ACTIVE").replace(" = ", " → ");
+    let failed = output_with_warning(&newer, &["unit", "-w", "active=failed"]);
+    assert_eq!(failed, ("backup.service\n".to_string(), not_read));
+}
+
+#[test]
 fn tabs_between_columns_are_read() {
     assert_eq!(
         output("id\tfull name\tcity\n1\tAna\t\n2\tLeo Paz\tVigo\n", &["full", "city", "--csv"]),
