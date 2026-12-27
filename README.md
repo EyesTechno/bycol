@@ -80,7 +80,9 @@ A row whose value cannot be compared is left out, and that is said too. So is `1
 bycol: 2 rows are left out, because their SIZE cannot be compared, such as 'N/A'
 ```
 
-With a command that does not end, the rows appear each time that it stops for 0.3 seconds, once the columns are clear. If later rows show that an earlier one was read wrongly, it says which one.
+With a command that does not end, the rows appear each time that it stops for 0.3 seconds, once the columns are clear. If it never stops, as `while true; do ps aux; done`, they appear every 2 seconds or every 8 MB. If later rows show that an earlier one was read wrongly, it says which one.
+
+The width of the columns that it writes is the one of the first rows, so a longer value that comes later moves the rest of its row. `--tsv`, `--csv` and `--json` do not have that problem.
 
 A table that was pasted without the spaces that aligned it is read by words, if every row has as many as the header. It always gives a warning, because an empty cell cannot be seen there.
 
